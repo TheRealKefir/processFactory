@@ -1,0 +1,67 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-process_factory}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-demo_postgres_password_change_in_prod}
+      POSTGRES_DB: ${POSTGRES_DB:-process_factory}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-process_factory}:${POSTGRES_PASSWORD:-demo_postgres_password_change_in_prod}@db:5432/${POSTGRES_DB:-process_factory}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-demo-insecure-jwt-secret-key-change-in-production-min-32-chars}
+      AUTH_MODE: ${AUTH_MODE:-demo}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:-}
+      DEMO_SEED_PASSWORD: ${DEMO_SEED_PASSWORD:-}
+    expose:
+      - "8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=3); sys.exit(0 if r.status == 200 else 1)",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3000}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  pgdata:

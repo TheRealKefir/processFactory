@@ -1,0 +1,8 @@
+# Local-only overrides for running app/web outside Docker against dedicated services.
+services:
+  db:
+    ports:
+      - "127.0.0.1:${PF_DEV_DB_PORT:-55441}:5432"
+  api:
+    ports:
+      - "127.0.0.1:${PF_DEV_API_PORT:-8000}:8000"
