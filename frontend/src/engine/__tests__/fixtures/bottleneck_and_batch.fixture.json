@@ -1,0 +1,298 @@
+{
+  "fixtureId": "bottleneck_and_batch",
+  "status": "PROVISIONAL_HYPOTHESIS",
+  "sourceRef": "Синтетическая фикстура конструктора: узкое место >100% такта, партия 2 шт, общий логист Тележка, брак 66.7%, метизы и неподтверждённые единицы",
+  "engineVersion": "2.0.0-provisional",
+  "schemaVersion": 2,
+  "inputSheet": {
+    "id": "fixture_bottleneck_batch",
+    "name": "Синтетика: узкое место и партия",
+    "schemaVersion": 2,
+    "viewLevel": "stations",
+    "shiftConfig": {
+      "shiftLabel": "Смена 1 (Партия и узкое место)",
+      "durationMin": 20,
+      "taktSec": 120,
+      "targetOutput": 10,
+      "vppLimitMin": 10,
+      "timeUnitConfirmed": false,
+      "qualityYieldPct": 66.7,
+      "reworkUnits": 0,
+      "defectUnits": 0,
+      "initialPipelineWip": false,
+      "initialWipByEdge": {},
+      "singleSharedLogist": true,
+      "marksMode": "auto",
+      "controlMarkMinutes": [2, 4, 6, 8, 10, 12, 14, 16, 18, 20],
+      "planProfile": "linear"
+    },
+    "groups": [
+      {
+        "id": "grp_prep",
+        "code": "РМ 1",
+        "title": "Подготовка корпуса",
+        "kind": "workstation",
+        "x": 220,
+        "y": 180,
+        "w": 220,
+        "h": 140,
+        "staff": 1,
+        "executionMode": "serial",
+        "tableCostRub": 6000,
+        "equipmentCostRub": 0,
+        "areaSqm": 1.5,
+        "locked": false,
+        "collapsed": true
+      },
+      {
+        "id": "grp_bolt",
+        "code": "РМ 2",
+        "title": "Установка болтов (узкое место)",
+        "kind": "assembly",
+        "x": 500,
+        "y": 180,
+        "w": 220,
+        "h": 140,
+        "staff": 1,
+        "executionMode": "serial",
+        "tableCostRub": 6000,
+        "equipmentCostRub": 0,
+        "areaSqm": 1.5,
+        "locked": false,
+        "collapsed": true
+      }
+    ],
+    "nodes": [
+      {
+        "id": "wh",
+        "kind": "warehouse",
+        "title": "Склад",
+        "x": 40,
+        "y": 180,
+        "timeValue": 0,
+        "timeUnit": "сек",
+        "staff": 0,
+        "overheadRub": 0,
+        "locked": false
+      },
+      {
+        "id": "step_p1",
+        "kind": "step",
+        "title": "Укладка деталей",
+        "x": 240,
+        "y": 210,
+        "timeValue": 30,
+        "timeUnit": "сек",
+        "staff": 1,
+        "overheadRub": 0,
+        "locked": false,
+        "stationGroupId": "grp_prep",
+        "stepNo": 1,
+        "tooling": "Тара"
+      },
+      {
+        "id": "step_p2",
+        "kind": "step",
+        "title": "Предсборка",
+        "x": 240,
+        "y": 260,
+        "timeValue": 30,
+        "timeUnit": "сек",
+        "staff": 1,
+        "overheadRub": 0,
+        "locked": false,
+        "stationGroupId": "grp_prep",
+        "stepNo": 2,
+        "tooling": "Тара"
+      },
+      {
+        "id": "step_b1",
+        "kind": "step",
+        "title": "Закручивание 6 болтов",
+        "x": 520,
+        "y": 210,
+        "timeValue": 160,
+        "timeUnit": "сек",
+        "staff": 1,
+        "overheadRub": 0,
+        "locked": false,
+        "stationGroupId": "grp_bolt",
+        "stepNo": 1,
+        "tooling": "Ключ 10"
+      },
+      {
+        "id": "step_b2",
+        "kind": "step",
+        "title": "Укладка в тару",
+        "x": 520,
+        "y": 260,
+        "timeValue": 10,
+        "timeUnit": "сек",
+        "staff": 1,
+        "overheadRub": 0,
+        "locked": false,
+        "stationGroupId": "grp_bolt",
+        "stepNo": 2,
+        "tooling": "Тара"
+      },
+      {
+        "id": "nd_otk",
+        "kind": "otk",
+        "title": "ОТК",
+        "x": 780,
+        "y": 180,
+        "timeValue": 20,
+        "timeUnit": "сек",
+        "staff": 1,
+        "executionMode": "serial",
+        "overheadRub": 0,
+        "locked": true
+      },
+      {
+        "id": "out",
+        "kind": "output",
+        "title": "Выпуск",
+        "x": 980,
+        "y": 180,
+        "timeValue": 0,
+        "timeUnit": "сек",
+        "staff": 0,
+        "overheadRub": 0,
+        "locked": false
+      }
+    ],
+    "edges": [
+      {
+        "id": "e_wh_prep",
+        "from": "wh",
+        "to": "grp_prep",
+        "method": "Тележка",
+        "timeValue": 15,
+        "timeUnit": "сек",
+        "batchSize": 2,
+        "bufferCapacity": null,
+        "costRub": 0
+      },
+      {
+        "id": "e_prep_bolt",
+        "from": "grp_prep",
+        "to": "grp_bolt",
+        "method": "Тележка",
+        "timeValue": 15,
+        "timeUnit": "сек",
+        "batchSize": 2,
+        "bufferCapacity": null,
+        "costRub": 0
+      },
+      {
+        "id": "e_bolt_otk",
+        "from": "grp_bolt",
+        "to": "nd_otk",
+        "method": "Тележка",
+        "timeValue": 15,
+        "timeUnit": "сек",
+        "batchSize": 2,
+        "bufferCapacity": null,
+        "costRub": 0
+      },
+      {
+        "id": "e_otk_out",
+        "from": "nd_otk",
+        "to": "out",
+        "method": "Тележка",
+        "timeValue": 15,
+        "timeUnit": "сек",
+        "batchSize": 2,
+        "bufferCapacity": null,
+        "costRub": 0
+      }
+    ],
+    "stickies": [],
+    "manualMarks": [],
+    "nzpItems": [
+      {
+        "id": "nzp_1",
+        "name": "Корпус",
+        "priceRub": 4000,
+        "qtyStart": 0,
+        "qtyEnd": 2,
+        "isFastener": false
+      },
+      {
+        "id": "nzp_2",
+        "name": "Сборка узла",
+        "priceRub": 8000,
+        "qtyStart": 0,
+        "qtyEnd": 1,
+        "isFastener": false
+      },
+      {
+        "id": "nzp_3",
+        "name": "Метизы (болты, гайки, шайбы)",
+        "priceRub": 50,
+        "qtyStart": 0,
+        "qtyEnd": 60,
+        "isFastener": true
+      }
+    ],
+    "safety": {
+      "accidentsCount": 0,
+      "nearMissCount": 0,
+      "violations": [
+        { "id": "ot_1", "title": "Работа без СИЗов (перчатки, очки, кепка)", "count": 0 },
+        { "id": "ot_2", "title": "Хождение операторов по площадке / покидание рабочего места", "count": 0 },
+        { "id": "ot_3", "title": "Выполнение участниками не своих функций", "count": 0 },
+        { "id": "ot_4", "title": "Складирование тары в несколько ярусов", "count": 0 },
+        { "id": "ot_5", "title": "Пользование мобильными телефонами", "count": 0 },
+        { "id": "ot_6", "title": "Перемещение тары с комплектующими в руках", "count": 0 },
+        { "id": "ot_7", "title": "Падение комплектующих со стола", "count": 0 },
+        { "id": "ot_8", "title": "Подвижность (ножки не закреплены) рабочих столов", "count": 0 }
+      ]
+    },
+    "personnel": {
+      "workScore": 6,
+      "teamScore": 7,
+      "leaderScore": 7,
+      "idleLimitPct": 10
+    },
+    "finance": {
+      "operatorWageRub": 15000,
+      "logistWageRub": 17000,
+      "logistCount": 1,
+      "otkWageRub": 8000,
+      "otkCount": 1,
+      "prodLeadWageRub": 40000,
+      "laborManagerWageRub": 25000,
+      "imprManagerWageRub": 20000,
+      "imprManagerCount": 2,
+      "areaRatePerSqmRub": 1800,
+      "totalAreaSqm": 4.5,
+      "tableCostRub": 6000,
+      "screwdriverCostRub": 12000,
+      "screwdriversCount": 1,
+      "materialCostPerUnitRub": 15000,
+      "fixedOverheadOhrRub": 95000,
+      "safetyFinePerViolationRub": 2000,
+      "revenuePerUnitRub": 70000,
+      "clientClaimsRub": 0,
+      "costPeriod": "shift",
+      "shiftCountPerPeriod": 1,
+      "workingDaysPerPeriod": 1,
+      "depreciationPeriodShifts": 1,
+      "depreciationMode": "per_period_allocated",
+      "costAccountingMode": "normalized_period",
+      "deriveCountsFromGraph": true,
+      "fixedOverheadAllocationFactor": 1
+    },
+    "testDivZeroMode": false
+  },
+  "expected": {
+    "criticalPathLowerBoundSec": 560,
+    "bottleneckStationId": "grp_bolt",
+    "taktStatus": "UNCONFIRMED_UNITS",
+    "ranges": {
+      "simulatedValidOutputMin": 1,
+      "simulatedValidOutputMax": 10
+    }
+  }
+}
