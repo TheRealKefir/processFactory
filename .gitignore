@@ -1,0 +1,33 @@
+# OS & IDE
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Python / Backend
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/dev-dist/
+*.tsbuildinfo
+playwright-report/
+test-results/
+blob-report/
+
+# Environment & local secrets
+.env
+.env.local
+.env.*.local
+!backend/.env.example
+!.env.example
