@@ -16,7 +16,7 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     "PyJWT>=2.15.1",
     "structlog>=26.1.0",
-    "sqlalchemy>=2.0.31,<2.1",
+    "sqlalchemy[asyncio]>=2.0.31,<2.1",
     "uvicorn[standard]>=0.30.0",
 ]
 
