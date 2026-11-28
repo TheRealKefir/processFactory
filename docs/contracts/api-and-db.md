@@ -156,7 +156,7 @@ CREATE TABLE loss_cases (
     node_title VARCHAR(200) NOT NULL,
     muda_type VARCHAR(64) NOT NULL,
     observation TEXT NOT NULL,
-    analysis_jsonb JSONB NOT NULL,          -- whys, rootWhyIndex, ishikawa6M, d3Containment, d5Action, targetMetric, d8Standardization, linkedOptimizationAction
+    analysis_jsonb JSONB NOT NULL,          -- whys, rootWhyIndex, rootIshikawaBranch, ishikawa6M, d3Containment, d5Action, targetMetric, d8Standardization, linkedOptimizationAction
     status VARCHAR(32) NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'applied')),
     version INT NOT NULL DEFAULT 1 CHECK (version >= 1),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -463,10 +463,10 @@ CREATE TABLE seed_history (
    - Query: `sheet_key: Optional[str]`, `status: Optional[Literal['draft','applied']]`, `limit`, `offset`, `sort_by in ('updated_at','created_at')`, `sort_order`.
    - Response `200`: `PaginatedResponse[LossCaseResponse]`.
 2. **`POST /api/projects/{project_id}/losses`**
-   - Request (`LossCaseCreateRequest`): optional client `id: Optional[UUID]` (для идемпотентности офлайн-outbox), `sheet_key`, `node_or_edge_id`, `node_title`, `muda_type`, `observation`, `analysis` (`whys`, `rootWhyIndex`, `ishikawa6M`, `d3Containment`, `d5Action`, `targetMetric`, `d8Standardization`, `linkedOptimizationAction`), `status`.
+   - Request (`LossCaseCreateRequest`): optional client `id: Optional[UUID]` (для идемпотентности офлайн-outbox), `sheet_key`, `node_or_edge_id`, `node_title`, `muda_type`, `observation`, `analysis` (`whys`, `rootWhyIndex`, optional `rootIshikawaBranch`, `ishikawa6M`, `d3Containment`, `d5Action`, `targetMetric`, `d8Standardization`, `linkedOptimizationAction`), `status`.
    - Response `201`: `LossCaseResponse`.
 3. **`PUT /api/projects/{project_id}/losses/{loss_id}`**
-   - Request (`LossCaseUpdateRequest`): `expected_version: int`, `node_or_edge_id`, `node_title`, `muda_type`, `observation`, `analysis`, `status`.
+   - Request (`LossCaseUpdateRequest`): `expected_version: int`, `node_or_edge_id`, `node_title`, `muda_type`, `observation`, `analysis` (including optional `rootIshikawaBranch`), `status`.
    - Response `200`: `LossCaseResponse` (или `409 VERSION_CONFLICT` с `meta`).
 4. **`DELETE /api/projects/{project_id}/losses/{loss_id}`**
    - Response `204 No Content`.
@@ -549,6 +549,42 @@ CREATE TABLE seed_history (
   Сначала нужно удалить карточки отдельным API и дождаться подтверждения.
   Оставшиеся `refSheetId` на удаляемый лист также блокируют запрос.
   Неизменяемые исторические runs/acceptance сохраняются со снимками.
-- `LossAnalysis.rootWhyIndex = -1` означает, что корень пока не выбран, в том
-  числе для пустого draft с `whys=[]`. Любой неотрицательный индекс должен
-  ссылаться на имеющийся элемент `whys`; индексы меньше -1 запрещены.
+- `LossAnalysis.rootWhyIndex = -1` означает, что причина из `whys` не выбрана;
+  корень 6M может быть выбран отдельно по §6. Любой неотрицательный индекс
+  должен ссылаться на имеющийся элемент `whys`; индексы меньше -1 запрещены.
+
+## 6. Источник коренной причины 6M (дополнение 2026-11-28)
+
+**Контракт принят; реализация ещё не принята проверками.** Основание и план:
+[источник 8D](../plans/2026-11-28-ishikawa-root-source.md),
+[доменный контракт, §2.2](domain-and-engine.md#22-источник-коренной-причины-8d-дополнение-2026-11-28).
+
+- `LossAnalysis.rootIshikawaBranch` — optional
+  `Literal['Люди','Оборудование','Материалы','Методы','Среда','Измерения'] | null`.
+  Поле передаётся внутри `analysis` в POST/PUT/GET карточки, а в
+  `LossDocument` — на верхнем уровне карточки в GET проекта и
+  `initial_document.losses` при импорте. Оно сохраняется в существующем
+  `analysis_jsonb`; SQL-колонки, Alembic/IndexedDB-миграции и изменение
+  `schemaVersion = 2` не требуются.
+- При ненулевой выбранной ветке `rootWhyIndex` равен -1 и
+  `ishikawa6M[rootIshikawaBranch]` непусто после `trim`. При отсутствии/`null`
+  сохраняются прежние правила -1/индекса в `whys`. Неизвестная категория,
+  пустая выбранная ветка и оба источника одновременно дают
+  `422 VALIDATION_ERROR` до записи. `whys` остаётся массивом до пяти строк и
+  не переписывается при выборе 6M.
+- Новые клиенты при POST/PUT передают `rootIshikawaBranch` явно: категорию
+  либо `null`, в том числе при снятии выбора/переходе к why. Сервер принимает
+  старые POST/import и старые PUT карточек без выбранной ветки с отсутствующим
+  полем. Отсутствие и `null` эквивалентны при чтении; в JSONB отсутствие
+  `null` допустимо.
+- Если сохранённая карточка содержит выбранную ветку 6M, а PUT вообще не
+  содержит `analysis.rootIshikawaBranch`, сервер отклоняет запрос с
+  `422 VALIDATION_ERROR` и `field_errors` по этому пути: старый клиент не
+  должен молча стереть неизвестный источник. Карточка и версия не меняются.
+  Проверяется присутствие поля (`model_fields_set`), а не только его значение;
+  явный `null` от нового клиента снимает выбор. Обычный OCC остаётся прежним.
+- Legacy строки `whys` с префиксом `Исикава (...)` остаются обычным текстом,
+  без автоматической классификации/миграции. Отдельные DTO, GET проекта,
+  импорт и IndexedDB/outbox сохраняют выбранный источник и все строки без
+  потерь. Порядок внедрения: backend, затем frontend/PWA; старый backend
+  с `extra='forbid'` новое поле не принимает.

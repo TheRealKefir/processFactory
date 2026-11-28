@@ -37,6 +37,9 @@ export type MudaType =
   | 'Брак и переделка'
   | 'Ожидание';
 
+export const ISHIKAWA_BRANCHES = ['Люди', 'Оборудование', 'Материалы', 'Методы', 'Среда', 'Измерения'] as const;
+export type IshikawaBranch = typeof ISHIKAWA_BRANCHES[number];
+
 export type ExecutionMode =
   | 'serial' // Последовательное выполнение одним ресурсом / очередью
   | 'parallel_independent' // Несколько операторов выполняют разные изделия параллельно
@@ -233,6 +236,7 @@ export interface LossCase8D {
   observation: string;
   whys: string[];
   rootWhyIndex: number;
+  rootIshikawaBranch?: IshikawaBranch | null;
   ishikawa6M: {
     Люди: string;
     Оборудование: string;
@@ -249,6 +253,39 @@ export interface LossCase8D {
   linkedOptimizationAction?: 'pei_batch_1' | 'rebalance_bottleneck' | 'custom';
   version?: number;
   updatedAt?: string;
+}
+
+export type LossRoot =
+  | { source: 'why'; index: number; text: string }
+  | { source: 'ishikawa'; branch: IshikawaBranch; text: string };
+
+/** Validates only the loss-analysis root fields used by import and API boundaries. */
+export function isValidLossRootSource(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  const whys = value['whys'];
+  const rootWhyIndex = value['rootWhyIndex'];
+  const ishikawa = value['ishikawa6M'];
+  const branch = value['rootIshikawaBranch'];
+  if (!Array.isArray(whys) || whys.length > 5 || !whys.every(item => typeof item === 'string')
+    || !Number.isInteger(rootWhyIndex) || typeof rootWhyIndex !== 'number'
+    || rootWhyIndex < -1 || rootWhyIndex >= whys.length
+    || !isPlainRecord(ishikawa) || !ISHIKAWA_BRANCHES.every(key => typeof ishikawa[key] === 'string')) return false;
+  if (branch === undefined || branch === null) return true;
+  return typeof branch === 'string' && (ISHIKAWA_BRANCHES as readonly string[]).includes(branch)
+    && rootWhyIndex === -1 && typeof ishikawa[branch] === 'string' && ishikawa[branch].trim().length > 0;
+}
+
+/** Returns the selected non-empty root without changing the source strings. */
+export function getLossRoot(loss: Pick<LossCase8D, 'whys' | 'rootWhyIndex' | 'ishikawa6M' | 'rootIshikawaBranch'>): LossRoot | null {
+  if (loss.rootIshikawaBranch != null) {
+    const branch = loss.rootIshikawaBranch;
+    const text = loss.ishikawa6M?.[branch];
+    return loss.rootWhyIndex === -1 && typeof text === 'string' && text.trim()
+      ? { source: 'ishikawa', branch, text } : null;
+  }
+  const text = loss.whys[loss.rootWhyIndex];
+  return Number.isInteger(loss.rootWhyIndex) && loss.rootWhyIndex >= 0 && typeof text === 'string' && text.trim()
+    ? { source: 'why', index: loss.rootWhyIndex, text } : null;
 }
 
 export interface ProcessSheet {
@@ -772,8 +809,12 @@ export function migrateProjectDocument(raw: unknown): DocumentMigrationResult {
     cloned['compareBaselineSheetId'] = null;
   }
 
-  if (!Array.isArray(cloned['losses'])) {
-    cloned['losses'] = [];
+  const projectLosses = Array.isArray(cloned['losses']) ? cloned['losses'] : [];
+  if (projectLosses !== cloned['losses']) cloned['losses'] = projectLosses;
+  for (let i = 0; i < projectLosses.length; i++) {
+    if (!isValidLossRootSource(projectLosses[i])) {
+      throw new Error(`Карточка потерь losses[${i}] содержит некорректный источник коренной причины.`);
+    }
   }
 
   if (typeof cloned['version'] !== 'number' || !Number.isFinite(cloned['version'])) {

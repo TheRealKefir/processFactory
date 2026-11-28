@@ -141,6 +141,7 @@ async def test_nonempty_loss_document_roundtrip_and_project_put_preserves_it(
     analysis = {
         "whys": ["Нет стандарта"],
         "rootWhyIndex": 0,
+        "rootIshikawaBranch": None,
         "ishikawa6M": {
             k: "" for k in ["Люди", "Оборудование", "Материалы", "Методы", "Среда", "Измерения"]
         },

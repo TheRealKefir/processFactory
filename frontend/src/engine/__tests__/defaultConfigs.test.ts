@@ -3,6 +3,7 @@ import {
   CURRENT_ENGINE_VERSION,
   CURRENT_SCHEMA_VERSION,
   migrateProjectDocument,
+  type LossCase8D,
   type ProcessSheet,
 } from '../../types/domain';
 import {
@@ -208,6 +209,38 @@ describe('Task 1: Канонические типы, миграции, фабр�
     expect(sheet.finance.costAccountingMode).toBe('normalized_period');
     expect(sheet.finance.depreciationPeriodShifts).toBe(1);
     expect(result.warnings.some((w) => w.code === 'PROVISIONAL_FINANCE_DEFAULTS_APPLIED')).toBe(true);
+  });
+
+  it('миграция сохраняет 6M-источник корня и все исходные why без переписывания', () => {
+    const project = createEmptyProject('root-source', 'team-1', 'Проект');
+    const selected: LossCase8D = {
+      id: 'loss-6m', sheetId: project.sheets[0]!.id, nodeOrEdgeId: project.sheets[0]!.edges[0]!.id,
+      nodeTitle: 'Переход', mudaType: 'Ожидание', observation: 'Наблюдение',
+      whys: ['Почему 1 ', 'Почему 2', 'Почему 3', 'Почему 4', 'Почему 5'], rootWhyIndex: -1,
+      rootIshikawaBranch: 'Методы',
+      ishikawa6M: { Люди: '', Оборудование: '', Материалы: '', Методы: 'Нет правила передачи ', Среда: '', Измерения: '' },
+      d3Containment: '', d5Action: '', targetMetric: 'vpp', d8Standardization: '', status: 'draft',
+    };
+    project.losses = [selected];
+    const before = structuredClone(project);
+
+    const migrated = migrateProjectDocument(project).document;
+
+    expect(migrated.losses[0]).toEqual(selected);
+    expect(migrated.losses[0]!.whys).toEqual(before.losses[0]!.whys);
+    expect(project).toEqual(before);
+  });
+
+  it('миграция отклоняет некорректный источник 6M с путём карточки', () => {
+    const project = createEmptyProject('root-source-invalid', 'team-1', 'Проект');
+    const loss = {
+      id: 'loss-invalid', sheetId: project.sheets[0]!.id, nodeOrEdgeId: project.sheets[0]!.edges[0]!.id,
+      nodeTitle: 'Переход', mudaType: 'Ожидание', observation: 'Наблюдение', whys: [], rootWhyIndex: -1,
+      rootIshikawaBranch: 'Методы', ishikawa6M: { Люди: '', Оборудование: '', Материалы: '', Методы: '  ', Среда: '', Измерения: '' },
+      d3Containment: '', d5Action: '', targetMetric: 'vpp', d8Standardization: '', status: 'draft',
+    };
+
+    expect(() => migrateProjectDocument({ ...project, losses: [loss] })).toThrow(/losses\[0\]/);
   });
 
   it('синтетические фикстуры соответствуют схеме v2 и версии ядра', () => {

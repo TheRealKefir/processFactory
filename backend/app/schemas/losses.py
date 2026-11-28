@@ -19,6 +19,9 @@ class Ishikawa(DocumentModel):
 class LossAnalysis(DocumentModel):
     whys: list[str] = Field(max_length=5)
     rootWhyIndex: int = Field(ge=-1, le=4)
+    rootIshikawaBranch: Literal[
+        "Люди", "Оборудование", "Материалы", "Методы", "Среда", "Измерения"
+    ] | None = None
     ishikawa6M: Ishikawa
     d3Containment: str
     d5Action: str
@@ -30,6 +33,11 @@ class LossAnalysis(DocumentModel):
     def root_valid(self) -> Self:
         if self.rootWhyIndex >= len(self.whys):
             raise ValueError("Индекс корневой причины вне списка причин.")
+        if self.rootIshikawaBranch is not None:
+            if self.rootWhyIndex != -1:
+                raise ValueError("Выберите корень либо из 5 почему, либо из Исикавы.")
+            if not getattr(self.ishikawa6M, self.rootIshikawaBranch).strip():
+                raise ValueError("Выбранная ветка Исикавы должна содержать текст.")
         return self
 
 

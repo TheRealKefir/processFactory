@@ -3,7 +3,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import AppError
+from app.core.errors import AppError, FieldErrorItem
 from app.core.security import CurrentUser
 from app.models.tables import LossCase
 from app.repositories.resources import (
@@ -59,6 +59,22 @@ async def update_loss(
 ) -> LossCaseResponse:
     await get_team_project(db, project_id, user, "losses:write")
     row = await get_child(db, LossCase, project_id, loss_id)
+    if (
+        row.analysis_jsonb.get("rootIshikawaBranch") is not None
+        and "rootIshikawaBranch" not in data.analysis.model_fields_set
+    ):
+        raise AppError(
+            422,
+            "VALIDATION_ERROR",
+            "Обновите приложение перед изменением карточки с корнем Исикавы.",
+            field_errors=[
+                FieldErrorItem(
+                    field="analysis.rootIshikawaBranch",
+                    message="Обновите приложение перед изменением карточки с корнем Исикавы.",
+                    code="ROOT_SOURCE_REQUIRED",
+                )
+            ],
+        )
     await update_versioned(
         db,
         row,

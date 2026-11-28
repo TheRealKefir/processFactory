@@ -145,6 +145,7 @@ async def create(
             analysis_keys = {
                 "whys",
                 "rootWhyIndex",
+                "rootIshikawaBranch",
                 "ishikawa6M",
                 "d3Containment",
                 "d5Action",

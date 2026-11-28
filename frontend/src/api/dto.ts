@@ -1,4 +1,4 @@
-import type { ComputedShiftMark, LossCase8D, ProcessSheet, ProjectDocument, SheetAnalysisResult } from '../types/domain';
+import { isValidLossRootSource, type ComputedShiftMark, type LossCase8D, type ProcessSheet, type ProjectDocument, type SheetAnalysisResult } from '../types/domain';
 
 export type Role = 'leader' | 'analyst' | 'developer' | 'checker';
 export interface UserProfileDto {
@@ -65,7 +65,7 @@ export function numberFromWire(value: DecimalValue | null): number | null {
   if (!Number.isFinite(result)) throw new TypeError('Число сервера вне допустимого диапазона');
   return result;
 }
-export type LossAnalysis = Pick<LossCase8D, 'whys' | 'rootWhyIndex' | 'ishikawa6M' | 'd3Containment' | 'd5Action' | 'targetMetric' | 'd8Standardization' | 'linkedOptimizationAction'>;
+export type LossAnalysis = Pick<LossCase8D, 'whys' | 'rootWhyIndex' | 'rootIshikawaBranch' | 'ishikawa6M' | 'd3Containment' | 'd5Action' | 'targetMetric' | 'd8Standardization' | 'linkedOptimizationAction'>;
 export interface LossDto {
   id: string; sheet_key: string; node_or_edge_id: string; node_title: string;
   muda_type: LossCase8D['mudaType']; observation: string; analysis: LossAnalysis;
@@ -89,6 +89,7 @@ export function projectFromDto(dto: ProjectDto): ProjectDocument {
   if (!dto || typeof dto.id !== 'string' || typeof dto.team_id !== 'string' || !Number.isInteger(dto.version)
     || dto.version < 1 || !Array.isArray(dto.sheets) || !Array.isArray(dto.losses)
     || typeof dto.name !== 'string' || typeof dto.updated_at !== 'string'
+    || !dto.losses.every(isValidLossRootSource)
     || !dto.sheets.some(sheet => sheet.id === dto.active_sheet_id)) throw new TypeError('Некорректный ответ проекта');
   return { id: dto.id, teamId: dto.team_id, name: dto.name, templateCode: dto.template_code,
     schemaVersion: dto.schema_version, activeSheetId: dto.active_sheet_id,
@@ -106,6 +107,7 @@ export function lossFromDto(dto: LossDto): LossCase8D {
     || !analysis || !Array.isArray(analysis.whys) || analysis.whys.length > 5
     || !analysis.whys.every(why => typeof why === 'string')
     || !Number.isInteger(analysis.rootWhyIndex) || analysis.rootWhyIndex < -1 || analysis.rootWhyIndex > 4
+    || !isValidLossRootSource(analysis)
     || !analysis.ishikawa6M || !(['Люди', 'Оборудование', 'Материалы', 'Методы', 'Среда', 'Измерения'] as const)
       .every(key => typeof analysis.ishikawa6M[key] === 'string')
     || !['d3Containment', 'd5Action', 'd8Standardization'].every(key => typeof analysis[key as keyof LossAnalysis] === 'string')
@@ -118,11 +120,13 @@ export function lossFromDto(dto: LossDto): LossCase8D {
     mudaType: dto.muda_type, observation: dto.observation, whys: [...analysis.whys], rootWhyIndex: analysis.rootWhyIndex,
     ishikawa6M: { ...analysis.ishikawa6M }, d3Containment: analysis.d3Containment, d5Action: analysis.d5Action,
     targetMetric: analysis.targetMetric, d8Standardization: analysis.d8Standardization,
+    ...(analysis.rootIshikawaBranch !== undefined ? { rootIshikawaBranch: analysis.rootIshikawaBranch } : {}),
     ...(analysis.linkedOptimizationAction ? { linkedOptimizationAction: analysis.linkedOptimizationAction } : {}), status: dto.status,
     version: dto.version, updatedAt: dto.updated_at };
 }
 export function lossToDto(loss: LossCase8D) {
   const analysis: LossAnalysis = { whys: [...loss.whys], rootWhyIndex: loss.rootWhyIndex,
+    rootIshikawaBranch: loss.rootIshikawaBranch ?? null,
     ishikawa6M: { ...loss.ishikawa6M }, d3Containment: loss.d3Containment, d5Action: loss.d5Action,
     targetMetric: loss.targetMetric, d8Standardization: loss.d8Standardization };
   if (loss.linkedOptimizationAction !== undefined) analysis.linkedOptimizationAction = loss.linkedOptimizationAction;
