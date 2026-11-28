@@ -13,6 +13,7 @@ interface Props {
   onProblemSelect?: (id: string) => void;
   losses?: LossCase8D[];
   sheet: ProcessSheet;
+  viewLevelOverride?: ProcessSheet['viewLevel'];
   analysis: SheetAnalysisResult;
   selected: string | null;
   onSelect: (id: string, additive?: boolean) => void;
@@ -28,9 +29,10 @@ interface Props {
 }
 
 export function Canvas({
-  sheet, analysis, selected, selectedIds, onSelect, onMove, onConnect, readOnly, vsm, grid,
+  sheet, viewLevelOverride, analysis, selected, selectedIds, onSelect, onMove, onConnect, readOnly, vsm, grid,
   connect, viewport, onViewport, losses = [], onProblemSelect,
 }: Props) {
+  const viewLevel = viewLevelOverride ?? sheet.viewLevel;
   const svg = useRef<SVGSVGElement>(null);
   const defsId = useId();
   const gridId = `${defsId}-grid`, arrowId = `${defsId}-arrow`;
@@ -39,7 +41,7 @@ export function Canvas({
   const [preview, setPreview] = useState<{ id: string; x: number; y: number } | null>(null);
   const objects = [
     ...sheet.groups.map(group => ({ ...group, kind: 'group' as const, title: `${group.code} · ${group.title}` })),
-    ...sheet.nodes.filter(node => sheet.viewLevel === 'steps' || node.kind !== 'step'),
+    ...sheet.nodes.filter(node => viewLevel === 'steps' || node.kind !== 'step'),
   ];
   const position = (id: string) => {
     const object = objects.find(item => item.id === id);
@@ -49,7 +51,7 @@ export function Canvas({
   const widthOf = (id: string) => sheet.groups.find(group => group.id === id)?.w ?? 180;
   const heightOf = (id: string) => {
     const group = sheet.groups.find(item => item.id === id);
-    return group ? sheet.viewLevel === 'steps' ? group.h : 100 : 80;
+    return group ? viewLevel === 'steps' ? group.h : 100 : 80;
   };
   const point = (event: PointerEvent) => {
     const rect = svg.current!.getBoundingClientRect();
@@ -165,7 +167,7 @@ export function Canvas({
                 {metric ? <text x="12" y={vsm ? 69 : 66}>{metric.loadPct === null ? 'Такт не подтверждён' : `Загрузка ${formatKpscNumber(Math.round(metric.loadPct * 10) / 10)}%`}</text> : null}
               </>}
               {errors ? <text x={width - 22} y="24" className="error-text">!</text> : null}
-              {!vsm && group && sheet.viewLevel === 'steps' ? sheet.nodes.filter(node => node.stationGroupId === group.id).map((node, index) => <text key={node.id} x="12" y={90 + index * 24}>{node.stepNo}. {node.title} · {node.timeValue ?? '—'} {node.timeUnit ?? ''}</text>) : null}
+              {!vsm && group && viewLevel === 'steps' ? sheet.nodes.filter(node => node.stationGroupId === group.id).map((node, index) => <text key={node.id} x="12" y={90 + index * 24}>{node.stepNo}. {node.title} · {node.timeValue ?? '—'} {node.timeUnit ?? ''}</text>) : null}
             </g>;
           })}
           {sheet.stickies.map(note => <g key={note.id} className="diagram-sticky" transform={`translate(${note.x},${note.y})`} onClick={event => onSelect(note.id, event.shiftKey)}><rect width="180" height="90" rx="4" /><text x="12" y="24">{note.text.slice(0, 25)}</text></g>)}

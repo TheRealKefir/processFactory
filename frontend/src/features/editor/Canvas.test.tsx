@@ -100,6 +100,21 @@ describe('KPSC rendering of existing inputs', () => {
     expect(view.container.querySelector(`[data-entity-id="rm1"]`)?.textContent).not.toContain('2. Повтор');
   });
 
+  it('reveals a spotlighted step from stations view without changing the stored view level', () => {
+    const sheet = createEmptyProject('p', 'guest', 'Поток', '2026-11-28T00:00:00Z').sheets[0]!;
+    const stepId = sheet.nodes[1]!.id;
+    sheet.viewLevel = 'stations';
+    sheet.groups = [{ id: 'rm1', code: 'РМ1', title: 'Пост сборки', kind: 'workstation', x: 320, y: 80, w: 240, h: 220,
+      staff: 1, tableCostRub: 0, equipmentCostRub: 0, areaSqm: 0, locked: false }];
+    sheet.nodes[1] = { ...sheet.nodes[1]!, kind: 'step', stationGroupId: 'rm1', stepNo: 2, title: 'Затянуть соединение' };
+
+    const view = renderKpsc(sheet, { vsm: false, viewLevelOverride: 'steps', selected: stepId, selectedIds: [stepId] });
+
+    expect(view.container.querySelector(`[data-entity-id="${stepId}"]`)).toHaveClass('selected');
+    expect(view.container.querySelector('[data-entity-id="rm1"]')?.textContent).toContain('2. Затянуть соединение');
+    expect(sheet.viewLevel).toBe('stations');
+  });
+
   it('separates dense callouts and startup WIP from the numbered issue marker without moving nodes', () => {
     const project = createEmptyProject('p', 'guest', 'Поток', '2026-11-28T00:00:00Z');
     const sheet = project.sheets[0]!;
