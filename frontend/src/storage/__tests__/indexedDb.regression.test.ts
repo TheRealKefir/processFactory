@@ -21,7 +21,7 @@ describe('independent IndexedDB durability regressions', () => {
     await expect(repo.commit('user:t:u', { ...project, name: 'Must roll back' }, [operation(3), invalid]))
       .rejects.toThrow();
     repo.close(); repo = await open(name);
-    expect(await repo.loadOwner('user:t:u')).toEqual({ projects: [project], outbox: original });
+    expect(await repo.loadOwner('user:t:u')).toEqual({ projects: [project], outbox: original, lossGenerations: { p: {} } });
   });
 
   it('isolates identical project/run/template IDs across guest, same-team users and other teams', async () => {

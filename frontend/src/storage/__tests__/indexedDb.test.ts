@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { openDB } from 'idb';
 import { describe, expect, it } from 'vitest';
 import { createEmptyProject } from '../../data/defaultConfigs';
 import { openRepository, type OutboxOperation } from '../indexedDb';
@@ -15,8 +16,36 @@ describe('durable owner-scoped storage', () => {
     repo = await openRepository(name);
     expect((await repo.loadOwner('user:team:a')).projects[0]?.syncMetadata?.localRevision).toBe(1);
     expect((await repo.loadOwner('user:team:a')).outbox).toEqual([op]);
-    expect(await repo.loadOwner('user:team:b')).toEqual({ projects: [], outbox: [] });
-    expect(await repo.loadOwner('guest')).toEqual({ projects: [], outbox: [] });
+    expect(await repo.loadOwner('user:team:b')).toEqual({ projects: [], outbox: [], lossGenerations: {} });
+    expect(await repo.loadOwner('guest')).toEqual({ projects: [], outbox: [], lossGenerations: {} });
+    repo.close();
+  });
+
+  it('preserves per-loss generations across ordinary commits and project mutations', async () => {
+    const name = `loss-generations-${crypto.randomUUID()}`;
+    let repo = await openRepository(name);
+    const project = createEmptyProject('p', 'team');
+    await repo.commit('user:team:a', project, [], { loss: 4, absent: 2 });
+    const changed = await repo.mutate('user:team:a', 'p', before => ({
+      project: { ...before.project!, name: 'Renamed' }, operations: before.operations,
+    }));
+    expect(changed.lossGenerations).toEqual({ loss: 4, absent: 2 });
+    repo.close(); repo = await openRepository(name);
+    expect((await repo.loadOwner('user:team:a')).lossGenerations).toEqual({ p: { loss: 4, absent: 2 } });
+    repo.close();
+  });
+
+  it('reads a legacy record without sidecar and preserves its first generation through reopen', async () => {
+    const name = `legacy-loss-generations-${crypto.randomUUID()}`;
+    const repo = await openRepository(name);
+    const project = createEmptyProject('p', 'team');
+    const raw = await openDB(name);
+    await raw.put('projects', { ownerKey: 'user:team:a', id: 'p', document: project });
+    raw.close();
+    expect((await repo.loadOwner('user:team:a')).lossGenerations).toEqual({ p: {} });
+    await repo.mutate('user:team:a', 'p', before => ({ project: before.project!, operations: [], lossGenerations: { absent: 1 } }));
+    await repo.commit('user:team:a', project, []);
+    expect((await repo.loadOwner('user:team:a')).lossGenerations).toEqual({ p: { absent: 1 } });
     repo.close();
   });
 

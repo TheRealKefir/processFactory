@@ -27,7 +27,7 @@ export interface DraftRun {
   id: string; projectId: string; sheetId: string; inputSnapshot: ProcessSheet;
   analysis?: import('../types/domain').SheetAnalysisResult;
 }
-interface ProjectRecord { ownerKey: OwnerKey; id: string; document: ProjectDocument }
+interface ProjectRecord { ownerKey: OwnerKey; id: string; document: ProjectDocument; lossGenerations?: LossGenerationMap }
 interface OutboxRecord { ownerKey: OwnerKey; key: string; operation: OutboxOperation }
 interface DraftRunRecord { ownerKey: OwnerKey; id: string; run: DraftRun }
 interface TemplateRecord { ownerKey: OwnerKey; id: string; document: ProjectDocument }
@@ -37,9 +37,17 @@ interface FactorySchema extends DBSchema {
   draftRuns: { key: [OwnerKey, string]; value: DraftRunRecord; indexes: { 'by-owner': OwnerKey } };
   templates: { key: [OwnerKey, string]; value: TemplateRecord; indexes: { 'by-owner': OwnerKey } };
 }
-export interface OwnerSnapshot { projects: ProjectDocument[]; outbox: OutboxOperation[] }
-export interface ProjectSnapshot { project: ProjectDocument | undefined; operations: OutboxOperation[] }
-export interface ProjectMutation { project: ProjectDocument; operations: OutboxOperation[] }
+export type LossGenerationMap = Record<string, number>;
+export interface OwnerSnapshot { projects: ProjectDocument[]; outbox: OutboxOperation[]; lossGenerations: Record<string, LossGenerationMap> }
+export interface ProjectSnapshot { project: ProjectDocument | undefined; operations: OutboxOperation[]; lossGenerations: LossGenerationMap }
+export interface ProjectMutation { project: ProjectDocument; operations: OutboxOperation[]; lossGenerations?: LossGenerationMap }
+
+function normalizedLossGenerations(value: unknown): LossGenerationMap {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const entries = Object.entries(value);
+  if (entries.some(([, generation]) => typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0)) return {};
+  return Object.fromEntries(entries) as LossGenerationMap;
+}
 
 /** Все доменные записи имеют составной ключ владельца; токены сюда не передаются. */
 export class ClientRepository {
@@ -52,10 +60,11 @@ export class ClientRepository {
       tx.objectStore('outbox').index('by-owner').getAll(owner),
     ]);
     await tx.done;
-    return { projects: projects.map(item => item.document), outbox: outbox.map(item => item.operation).sort((a, b) => a.localRevision - b.localRevision || a.key.localeCompare(b.key)) };
+    return { projects: projects.map(item => item.document), outbox: outbox.map(item => item.operation).sort((a, b) => a.localRevision - b.localRevision || a.key.localeCompare(b.key)),
+      lossGenerations: Object.fromEntries(projects.map(item => [item.id, normalizedLossGenerations(item.lossGenerations)])) };
   }
-  async commit(owner: OwnerKey, project: ProjectDocument, operations: OutboxOperation[]): Promise<void> {
-    await this.mutate(owner, project.id, () => ({ project, operations }));
+  async commit(owner: OwnerKey, project: ProjectDocument, operations: OutboxOperation[], lossGenerations?: LossGenerationMap): Promise<void> {
+    await this.mutate(owner, project.id, () => ({ project, operations, lossGenerations }));
   }
   /** callback синхронен: между чтением и записью нет сетевых await. */
   async mutate(owner: OwnerKey, id: string, update: (snapshot: ProjectSnapshot) => ProjectMutation | undefined): Promise<ProjectSnapshot> {
@@ -65,17 +74,19 @@ export class ClientRepository {
     try {
       const current = await projects.get([owner, id]);
       const records = (await outbox.index('by-owner').getAll(owner)).filter(item => item.operation.projectId === id);
-      const before: ProjectSnapshot = { project: current?.document, operations: records.map(item => item.operation) };
+      const before: ProjectSnapshot = { project: current?.document, operations: records.map(item => item.operation),
+        lossGenerations: normalizedLossGenerations(current?.lossGenerations) };
       const next = update(before);
       if (!next) { await tx.done; return before; }
       assertOwnership(owner, next.project);
       if (next.project.id !== id || next.operations.some(op => op.ownerKey !== owner || op.projectId !== id)
         || new Set(next.operations.map(op => op.key)).size !== next.operations.length) throw new Error('Некорректная операция синхронизации.');
-      await projects.put({ ownerKey: owner, id, document: next.project });
+      const nextLossGenerations = normalizedLossGenerations(next.lossGenerations ?? before.lossGenerations);
+      await projects.put({ ownerKey: owner, id, document: next.project, lossGenerations: nextLossGenerations });
       for (const record of records) await outbox.delete([owner, record.key]);
       for (const operation of next.operations) await outbox.put({ ownerKey: owner, key: operation.key, operation });
       await tx.done;
-      return { project: structuredClone(next.project), operations: structuredClone(next.operations) };
+      return { project: structuredClone(next.project), operations: structuredClone(next.operations), lossGenerations: structuredClone(nextLossGenerations) };
     } catch (error) {
       try { tx.abort(); } catch { /* Транзакция могла уже завершиться. */ }
       await tx.done.catch(() => undefined);

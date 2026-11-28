@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { ApiError } from '../api/client';
 import type { LossCase8D, ProcessSheet, ProjectDocument, SheetAnalysisResult, SyncMetadata } from '../types/domain';
-import { assertOwnership, type ClientRepository, type OutboxOperation, type OwnerKey, type ProjectMutation, type ProjectSnapshot } from '../storage/indexedDb';
+import { assertOwnership, type ClientRepository, type LossGenerationMap, type OutboxOperation, type OwnerKey, type ProjectMutation, type ProjectSnapshot } from '../storage/indexedDb';
 
 export interface ProjectGateway {
   getProject(id: string): Promise<ProjectDocument>;
@@ -66,27 +66,45 @@ const historyKey = (projectId: string, sheetId: string) => JSON.stringify([proje
 const revision = (project: ProjectDocument) => project.syncMetadata?.localRevision ?? 0;
 const clone = <T>(value: T): T => structuredClone(value);
 type LossOperation = Exclude<OutboxOperation, { kind: 'UPDATE_PROJECT' }>;
+type StoreProjectSnapshot = { project: ProjectDocument; operations: OutboxOperation[]; lossGenerations: LossGenerationMap };
 const lossOperations = (operations: OutboxOperation[]): LossOperation[] => operations.filter((op): op is LossOperation => op.kind !== 'UPDATE_PROJECT');
 const sameOperation = (a: OutboxOperation, b: OutboxOperation) => a.key === b.key && a.kind === b.kind
   && a.localRevision === b.localRevision && a.idempotencyKey === b.idempotencyKey;
+const lossGeneration = (generations: LossGenerationMap, lossId: string) => Object.hasOwn(generations, lossId) ? generations[lossId]! : 0;
+function bumpLossGeneration(generations: LossGenerationMap, lossId: string): LossGenerationMap {
+  const current = lossGeneration(generations, lossId);
+  if (!Number.isSafeInteger(current) || current < 0 || current >= Number.MAX_SAFE_INTEGER) {
+    throw new Error(`Не удалось сохранить поколение карточки «${lossId}».`);
+  }
+  return { ...generations, [lossId]: current + 1 };
+}
+function sameOperationResource(a: OutboxOperation, b: OutboxOperation): boolean {
+  if (a.projectId !== b.projectId || a.kind !== b.kind) return false;
+  if (a.kind === 'UPDATE_PROJECT') return true;
+  return b.kind !== 'UPDATE_PROJECT' && a.lossId === b.lossId;
+}
 // Domain records are JSON data; canonical keys make this comparison insensitive
 // to DTO property order while keeping all resource content in the comparison.
 const lossFingerprint = (loss: LossCase8D | undefined) => JSON.stringify(loss, (_key, value: unknown) =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value);
 function reconcileLosses(server: LossCase8D[], local: LossCase8D[], request: LossCase8D[],
-  operations: OutboxOperation[], requestOperations: LossOperation[]): LossCase8D[] {
+  operations: OutboxOperation[], requestOperations: LossOperation[], requestGenerations: LossGenerationMap,
+  currentGenerations: LossGenerationMap): LossCase8D[] {
   const remote = new Map(server.map(loss => [loss.id, loss])), durable = new Map(local.map(loss => [loss.id, loss]));
   const sent = new Map(request.map(loss => [loss.id, loss]));
   const pending = new Map(lossOperations(operations).map(op => [op.lossId, op]));
   const sentIds = new Set(requestOperations.map(op => op.lossId));
-  const ids = new Set([...remote.keys(), ...durable.keys(), ...sent.keys(), ...pending.keys(), ...sentIds]);
+  const ids = new Set([...remote.keys(), ...durable.keys(), ...sent.keys(), ...pending.keys(), ...sentIds,
+    ...Object.keys(requestGenerations), ...Object.keys(currentGenerations)]);
   const result: LossCase8D[] = [];
   for (const id of ids) {
     const op = pending.get(id), currentLoss = durable.get(id), responseLoss = remote.get(id);
     if (op?.kind === 'DELETE_LOSS') continue;
     let selected: LossCase8D | undefined;
-    if (op?.kind === 'SAVE_LOSS') selected = op.loss;
+    if (lossGeneration(currentGenerations, id) !== lossGeneration(requestGenerations, id)) {
+      selected = op?.kind === 'SAVE_LOSS' ? op.loss : currentLoss;
+    } else if (op?.kind === 'SAVE_LOSS') selected = op.loss;
     else if (sentIds.has(id) || lossFingerprint(currentLoss) !== lossFingerprint(sent.get(id))) selected = currentLoss;
     else if (currentLoss?.version !== undefined && responseLoss?.version !== undefined
       && responseLoss.version <= currentLoss.version) selected = currentLoss;
@@ -170,13 +188,13 @@ export function createProjectStore(options: ProjectStoreOptions) {
       }
       return { server, loss };
     };
-    const mutate = async (id: string, update: (snapshot: ProjectMutation, owner: OwnerKey) => ProjectMutation | undefined) => {
+    const mutate = async (id: string, update: (snapshot: StoreProjectSnapshot, owner: OwnerKey) => ProjectMutation | undefined) => {
       const { owner, epoch } = context();
       return serialize(async () => {
         if (!current(owner, epoch)) return;
         const snapshot = await repository.mutate(owner, id, before => {
           if (!before.project) throw new Error('Проект не найден.');
-          return update({ project: before.project, operations: before.operations }, owner);
+          return update({ project: before.project, operations: before.operations, lossGenerations: before.lossGenerations }, owner);
         });
         publish(owner, epoch, snapshot);
       });
@@ -233,7 +251,8 @@ export function createProjectStore(options: ProjectStoreOptions) {
           set({ projects: Object.fromEntries(snapshot.projects.map(project => [project.id, project])), outbox: snapshot.outbox,
             activeProjectId: snapshot.projects[0]?.id ?? null, loading: false });
           const active = snapshot.projects[0];
-          if (active) publish(owner, epoch, { project: active, operations: snapshot.outbox.filter(op => op.projectId === active.id) });
+          if (active) publish(owner, epoch, { project: active, operations: snapshot.outbox.filter(op => op.projectId === active.id),
+            lossGenerations: snapshot.lossGenerations[active.id] ?? {} });
         } catch (error) {
           if (current(owner, epoch)) set({ loading: false, error: error instanceof Error ? error : new Error('Не удалось открыть хранилище.') });
           throw error;
@@ -315,10 +334,11 @@ export function createProjectStore(options: ProjectStoreOptions) {
             activeProjectId: get().activeProjectId === id ? snapshot.projects[0]?.id ?? null : get().activeProjectId,
             historyBySheetId: {}, analysisBySheetId: {}, error: null });
           const active = snapshot.projects.find(project => project.id === get().activeProjectId);
-          if (active) publish(owner, epoch, { project: active, operations: snapshot.outbox.filter(op => op.projectId === active.id) });
+          if (active) publish(owner, epoch, { project: active, operations: snapshot.outbox.filter(op => op.projectId === active.id),
+            lossGenerations: snapshot.lossGenerations[active.id] ?? {} });
         });
       },
-      saveLoss: (id, loss) => mutate(id, ({ project, operations }, owner) => {
+      saveLoss: (id, loss) => mutate(id, ({ project, operations, lossGenerations }, owner) => {
         const sheet = project.sheets.find(item => item.id === loss.sheetId);
         if (!sheet) throw new Error('Лист карточки не найден.');
         const existing = project.losses.find(item => item.id === loss.id);
@@ -334,9 +354,9 @@ export function createProjectStore(options: ProjectStoreOptions) {
           submitted: old ? old.submitted : false,
           idempotencyKey: newId(), status: old?.status ?? 'pending', serverVersion: old?.serverVersion });
         next.syncMetadata = { ...meta, localRevision, syncState: pending.some(op => op.status === 'conflict') ? 'conflict' : owner === 'guest' || !get().online ? 'offline' : 'pending' };
-        return { project: next, operations: pending };
+        return { project: next, operations: pending, lossGenerations: bumpLossGeneration(lossGenerations, loss.id) };
       }),
-      deleteLoss: (id, lossId) => mutate(id, ({ project, operations }, owner) => {
+      deleteLoss: (id, lossId) => mutate(id, ({ project, operations, lossGenerations }, owner) => {
         const meta = metadata(project, owner); const localRevision = meta.localRevision + 1;
         const key = `loss:${id}:${lossId}`; const old = operations.find(op => op.key === key);
         const existing = project.losses.find(item => item.id === lossId);
@@ -349,7 +369,8 @@ export function createProjectStore(options: ProjectStoreOptions) {
           idempotencyKey: newId(), status: 'pending' });
         return { project: { ...project, losses: project.losses.filter(loss => loss.id !== lossId),
           syncMetadata: { ...meta, localRevision, syncState: pending.some(op => op.status === 'conflict') ? 'conflict'
-            : owner === 'guest' || !get().online ? 'offline' : pending.length ? 'pending' : 'synced' } }, operations: pending };
+            : owner === 'guest' || !get().online ? 'offline' : pending.length ? 'pending' : 'synced' } }, operations: pending,
+          lossGenerations: bumpLossGeneration(lossGenerations, lossId) };
       }),
       setOnline: online => set({ online }),
       sync: async () => {
@@ -377,6 +398,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
             const project = prepared?.project;
             if (!op || op.status === 'conflict' || !project) continue;
             const requestLosses = clone(project.losses), requestLossOps = clone(lossOperations(prepared.operations));
+            const requestLossGenerations = clone(prepared.lossGenerations);
             publish(owner, epoch, prepared);
             try {
               let responseProject: ProjectDocument | undefined;
@@ -412,7 +434,8 @@ export function createProjectStore(options: ProjectStoreOptions) {
                       if (revision(next) === revision(project) && unchanged) next = { ...clone(responseProject), syncMetadata: next.syncMetadata };
                       next.version = responseProject.version; next.updatedAt = responseProject.updatedAt;
                     }
-                    next.losses = reconcileLosses(responseProject.losses, before.project.losses, requestLosses, before.operations, requestLossOps);
+                    next.losses = reconcileLosses(responseProject.losses, before.project.losses, requestLosses, before.operations, requestLossOps,
+                      requestLossGenerations, before.lossGenerations);
                     if (currentOp.kind === 'UPDATE_PROJECT' && mayRebase && responseProject.version > (currentOp.expectedServerVersion ?? 0)) {
                       operations = operations.map(item => sameOperation(item, currentOp) ? { ...item, expectedServerVersion: responseProject!.version } : item);
                     }
@@ -449,14 +472,19 @@ export function createProjectStore(options: ProjectStoreOptions) {
                 const snapshot = await repository.mutate(owner, project.id, before => {
                   if (!before.project) return undefined;
                   const latest = before.operations.find(item => item.key === op.key);
-                  if (!latest || !sameOperation(latest, op)) return undefined;
+                  if (!latest) return undefined;
+                  const exact = sameOperation(latest, op);
+                  if (exact && latest.status === 'conflict') return undefined;
+                  const supersedes = isConflict && latest.status === 'pending' && sameOperationResource(latest, op)
+                    && latest.localRevision > op.localRevision && latest.expectedServerVersion === op.expectedServerVersion;
+                  if (!exact && !supersedes) return undefined;
                   applied = true;
                   const meta = metadata(before.project, owner);
-                  const operations = before.operations.map(item => item.key === op.key && item.kind === op.kind && isConflict ? { ...item, status: 'conflict' as const,
+                  const operations = before.operations.map(item => sameOperation(item, latest) && isConflict ? { ...item, status: 'conflict' as const,
                     serverVersion: apiFailure?.response.meta?.server_version, serverUpdatedAt: apiFailure?.response.meta?.server_updated_at } : item);
                   return { project: { ...before.project, syncMetadata: { ...meta,
                     syncState: operations.some(item => item.status === 'conflict') ? 'conflict' : isOffline ? 'offline' : meta.syncState,
-                    ...(isConflict && op.kind === 'UPDATE_PROJECT' ? { conflictServerVersion: apiFailure?.response.meta?.server_version,
+                    ...(isConflict && latest.kind === 'UPDATE_PROJECT' ? { conflictServerVersion: apiFailure?.response.meta?.server_version,
                       conflictServerUpdatedAt: apiFailure?.response.meta?.server_updated_at } : {}) } }, operations };
                 });
                 publish(owner, epoch, snapshot);
@@ -523,7 +551,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
             const operations = before.operations.flatMap(item => item.key === operation.key ? replacement ? [replacement] : [] : [item]);
             next.syncMetadata = { ...meta, localRevision, syncState: operations.some(item => item.status === 'conflict') ? 'conflict'
               : owner === 'guest' || !get().online ? 'offline' : operations.length ? 'pending' : 'synced' };
-            return { project: next, operations };
+            return { project: next, operations, lossGenerations: bumpLossGeneration(before.lossGenerations, lossId) };
           });
           publish(owner, epoch, snapshot);
           if (current(owner, epoch) && !get().outbox.some(item => item.status === 'conflict')) set({ error: null });
@@ -537,12 +565,13 @@ export function createProjectStore(options: ProjectStoreOptions) {
         const local = requested.projects.find(project => project.id === id);
         if (!local || !requested.outbox.some(op => op.projectId === id && op.kind === 'UPDATE_PROJECT' && op.status === 'conflict')) throw new Error('Конфликт проекта не найден.');
         const requestLossOps = lossOperations(requested.outbox.filter(op => op.projectId === id));
+        const requestLossGenerations = clone(requested.lossGenerations[id] ?? {});
         const localRevision = revision(local);
         const server = await api.getProject(id);
         if (!current(owner, epoch)) return;
         assertOwnership(owner, server);
         if (server.id !== id) throw new Error('Сервер вернул другой проект.');
-        await mutate(id, ({ project, operations }) => {
+        await mutate(id, ({ project, operations, lossGenerations }) => {
           if (revision(project) !== localRevision) throw new Error('Проект изменился. Повторите выбор решения конфликта.');
           let next: ProjectDocument;
           if (strategy === 'server') next = clone(server);
@@ -555,12 +584,21 @@ export function createProjectStore(options: ProjectStoreOptions) {
             next = { ...clone(server), sheets: [...clone(server.sheets), copy], activeSheetId: copy.id };
           }
           const pending: OutboxOperation[] = operations.filter(op => op.kind !== 'UPDATE_PROJECT');
-          next.losses = reconcileLosses(server.losses, project.losses, local.losses, pending, requestLossOps);
+          next.losses = reconcileLosses(server.losses, project.losses, local.losses, pending, requestLossOps,
+            requestLossGenerations, lossGenerations);
+          const protectedLosses = new Set(lossOperations(operations).map(operation => operation.lossId));
+          let nextLossGenerations = lossGenerations;
+          for (const lossId of new Set([
+            ...Object.keys(requestLossGenerations), ...Object.keys(lossGenerations),
+            ...project.losses.map(loss => loss.id), ...server.losses.map(loss => loss.id), ...next.losses.map(loss => loss.id),
+          ])) {
+            if (!protectedLosses.has(lossId)) nextLossGenerations = bumpLossGeneration(nextLossGenerations, lossId);
+          }
           if (strategy !== 'server') pending.push({ key: `project:${id}`, ownerKey: owner, projectId: id, kind: 'UPDATE_PROJECT',
             localRevision: localRevision + 1, expectedServerVersion: server.version, idempotencyKey: newId(), status: 'pending' });
           next.syncMetadata = { localRevision: localRevision + 1, serverVersion: server.version,
             syncState: pending.some(op => op.status === 'conflict') ? 'conflict' : pending.length ? 'pending' : 'synced', lastSyncedAt: now() };
-          return { project: next, operations: pending };
+          return { project: next, operations: pending, lossGenerations: nextLossGenerations };
         });
         if (current(owner, epoch)) set({ historyBySheetId: {},
           ...(!get().outbox.some(op => op.status === 'conflict') ? { error: null } : {}) });

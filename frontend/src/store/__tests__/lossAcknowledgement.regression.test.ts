@@ -12,6 +12,8 @@ const card = (id = 'loss', version = 7): LossCase8D => ({ id, version, updatedAt
   ishikawa6M: { Люди: '', Оборудование: '', Материалы: '', Методы: '', Среда: '', Измерения: '' },
   d3Containment: '', d5Action: '', targetMetric: 'vpp', d8Standardization: '', status: 'draft' });
 const conflict = () => new ApiError('conflict', 409, { detail: 'Версия изменилась.', code: 'VERSION_CONFLICT', field_errors: [] });
+const conflictWithVersion = (status = 409) => new ApiError(status === 409 ? 'conflict' : 'http', status,
+  { detail: 'Версия изменилась.', code: 'VERSION_CONFLICT', field_errors: [], meta: { server_version: 8, server_updated_at: 'server-time' } });
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 const repos: ClientRepository[] = [];
 afterEach(() => { repos.splice(0).forEach(repo => repo.close()); });
@@ -269,5 +271,187 @@ describe('loss acknowledgement isolation across separate IndexedDB connections',
     const latest = await repoA.loadOwner(owner); finish.resolve(copy(server));
     await expect(resolving).rejects.toThrow(/измен/i);
     expect(await repoA.loadOwner(owner)).toEqual(latest);
+  });
+
+  it.each([409, 404])('marks the latest coalesced SAVE for the same base as conflict after HTTP %i', async status => {
+    const { a, b, repoA, apiB } = await setup(false);
+    await repoA.mutate(owner, 'p', before => ({ project: before.project!, operations: [] }));
+    await a.getState().saveLoss('p', { ...card(), observation: 'sent' });
+    const sent = deferred<void>(), release = deferred<void>(); let calls = 0;
+    apiB.saveLoss = async () => { calls++; sent.resolve(); await release.promise; throw conflictWithVersion(status); };
+    const syncing = b.getState().sync(); await sent.promise;
+    await a.getState().saveLoss('p', { ...card(), observation: 'latest coalesced payload' });
+    const latest = saveOp(a);
+    release.resolve(); await syncing;
+    const after = await repoA.loadOwner(owner), operation = after.outbox[0];
+    expect(operation).toMatchObject({ kind: 'SAVE_LOSS', lossId: 'loss', loss: { observation: 'latest coalesced payload' },
+      expectedServerVersion: 7, status: 'conflict', idempotencyKey: latest.idempotencyKey, serverVersion: 8, serverUpdatedAt: 'server-time' });
+    expect(after.projects[0]?.syncMetadata?.syncState).toBe('conflict');
+    expect(b.getState().error).toBeInstanceOf(ApiError);
+    await b.getState().sync();
+    expect(calls).toBe(1);
+  });
+
+  it('marks a coalesced project UPDATE for the same base as conflict and does not resend it', async () => {
+    const { a, b, repoA, apiB } = await setup(false);
+    await repoA.mutate(owner, 'p', before => ({ project: before.project!, operations: [] }));
+    await a.getState().renameProject('p', 'sent graph');
+    const sent = deferred<void>(), release = deferred<void>(); let calls = 0;
+    apiB.updateProject = async () => { calls++; sent.resolve(); await release.promise; throw conflictWithVersion(); };
+    const syncing = b.getState().sync(); await sent.promise;
+    await a.getState().renameProject('p', 'latest graph');
+    const latest = repoA.loadOwner(owner);
+    release.resolve(); await syncing;
+    const before = await latest, after = await repoA.loadOwner(owner);
+    expect(after.outbox[0]).toMatchObject({ kind: 'UPDATE_PROJECT', status: 'conflict', expectedServerVersion: 3,
+      idempotencyKey: before.outbox[0]?.idempotencyKey, serverVersion: 8, serverUpdatedAt: 'server-time' });
+    expect(after.projects[0]?.name).toBe('latest graph');
+    expect(after.projects[0]?.syncMetadata).toMatchObject({ syncState: 'conflict', conflictServerVersion: 8,
+      conflictServerUpdatedAt: 'server-time' });
+    await b.getState().sync();
+    expect(calls).toBe(1);
+  });
+
+  it.each(['different-base', 'different-resource', 'different-kind', 'already-conflict', 'disappeared'] as const)(
+    'does not retag a coalesced SAVE replacement with %s after an old conflict', async variant => {
+      const { a, b, repoA, apiB } = await setup(false);
+      await repoA.mutate(owner, 'p', before => ({ project: before.project!, operations: [] }));
+      await a.getState().saveLoss('p', { ...card(), observation: 'sent' });
+      const sent = deferred<void>(), release = deferred<void>();
+      apiB.saveLoss = async () => { sent.resolve(); await release.promise; throw conflictWithVersion(); };
+      const syncing = b.getState().sync(); await sent.promise;
+      await a.getState().saveLoss('p', { ...card(), observation: 'replacement' });
+      await repoA.mutate(owner, 'p', before => ({ project: before.project!, operations: before.operations.flatMap(operation => {
+        if (operation.kind !== 'SAVE_LOSS') return operation;
+        if (variant === 'different-base') return { ...operation, expectedServerVersion: 11 };
+        if (variant === 'different-resource') return { ...operation, lossId: 'other', loss: { ...operation.loss, id: 'other' } };
+        if (variant === 'different-kind') return [{ ...operation, kind: 'UPDATE_PROJECT' } as unknown as OutboxOperation];
+        if (variant === 'disappeared') return [];
+        return { ...operation, status: 'conflict' };
+      }) }));
+      const before = await repoA.loadOwner(owner);
+      release.resolve(); await syncing;
+      expect(await repoA.loadOwner(owner)).toEqual(before);
+    });
+
+  it.each(['before-ack', 'after-ack'] as const)('keeps an accepted deletion of an ID absent from the UPDATE snapshot %s', async order => {
+    const name = `absence-aba-${crypto.randomUUID()}`, repoA = await openRepository(name), repoB = await openRepository(name);
+    repos.push(repoA, repoB);
+    const server = createEmptyProject('p', 'team'); server.version = 3; server.losses = [];
+    const sent = deferred<ProjectDocument>(), release = deferred<ProjectDocument>();
+    const apiA: ProjectGateway = { getProject: async () => copy(server), updateProject: async () => { throw conflict(); },
+      saveLoss: async () => { throw conflict(); }, deleteLoss: async () => {} };
+    const a = createProjectStore({ repository: repoA, api: apiA }); await a.getState().initialize(owner); await a.getState().openProject(server);
+    await a.getState().renameProject('p', 'local graph');
+    const apiB: ProjectGateway = { ...apiA, updateProject: async project => { sent.resolve(copy(project)); return release.promise; } };
+    const b = createProjectStore({ repository: repoB, api: apiB }); await b.getState().initialize(owner);
+    const syncing = b.getState().sync(), request = await sent.promise;
+    expect(request.losses).toEqual([]);
+
+    server.version = 4; server.losses = [card('absent-then-created', 1)];
+    const stale = { ...copy(server), version: 5, losses: [card('absent-then-created', 2)] };
+    const draft = { ...card('absent-then-created'), observation: 'local draft' }; delete draft.version;
+    await a.getState().saveLoss('p', draft); await a.getState().sync();
+    server.losses = [];
+    if (order === 'after-ack') { release.resolve(stale); await syncing; }
+    const preview = await a.getState().loadLossConflict('p', 'absent-then-created');
+    await a.getState().resolveLossConflict('p', 'absent-then-created', { strategy: 'server', observedServerVersion: null,
+      operationRevision: preview.operationRevision, operationIdempotencyKey: preview.operationIdempotencyKey });
+    expect((await repoA.loadOwner(owner)).projects[0]?.losses).toEqual([]);
+
+    if (order === 'before-ack') { release.resolve(stale); await syncing; }
+    expect((await repoA.loadOwner(owner)).projects[0]?.losses).toEqual([]);
+  });
+
+  it.each(['server', 'overwrite'] as const)('increments generation even when a loss %s decision keeps identical content', async strategy => {
+    const { a, repoA } = await setup(false);
+    await a.getState().saveLoss('p', card()); await a.getState().sync();
+    const before = (await repoA.loadOwner(owner)).lossGenerations.p?.loss;
+    await a.getState().resolveLossConflict('p', 'loss', token(a, strategy, 7));
+    const after = await repoA.loadOwner(owner);
+    expect(after.lossGenerations.p?.loss).toBe((before ?? 0) + 1);
+    expect(after.projects[0]?.losses).toEqual([card()]);
+  });
+
+  it.each(['server', 'overwrite'] as const)('increments the durable generation for a same-content project %s decision', async strategy => {
+    const { a, repoA } = await setup(false);
+    await a.getState().sync();
+    const before = (await repoA.loadOwner(owner)).lossGenerations.p?.loss;
+    await a.getState().resolveConflict('p', strategy);
+    const after = (await repoA.loadOwner(owner)).lossGenerations.p?.loss;
+    expect(after).toBe((before ?? 0) + 1);
+    expect((await repoA.loadOwner(owner)).projects[0]?.losses).toEqual([card()]);
+  });
+
+  it('bumps a generation on local save and records a tombstone on delete', async () => {
+    const { a, repoA } = await setup(false);
+    await a.getState().saveLoss('p', card());
+    expect((await repoA.loadOwner(owner)).lossGenerations.p?.loss).toBe(1);
+    await a.getState().deleteLoss('p', 'loss');
+    const after = await repoA.loadOwner(owner);
+    expect(after.projects[0]?.losses).toEqual([]);
+    expect(after.lossGenerations.p?.loss).toBe(2);
+  });
+
+  it('rejects generation overflow without partially changing the project', async () => {
+    const { a, repoA } = await setup(false);
+    await repoA.commit(owner, (await repoA.loadOwner(owner)).projects[0]!, [], { loss: Number.MAX_SAFE_INTEGER });
+    const before = await repoA.loadOwner(owner);
+    await expect(a.getState().saveLoss('p', card())).rejects.toThrow(/поколение/i);
+    expect(await repoA.loadOwner(owner)).toEqual(before);
+  });
+
+  it('keeps a tombstone-only ID absent after graph overwrite and a late UPDATE response', async () => {
+    const name = `graph-tombstone-${crypto.randomUUID()}`, repoA = await openRepository(name), repoB = await openRepository(name);
+    repos.push(repoA, repoB);
+    const server = createEmptyProject('p', 'team'); server.version = 3; server.losses = [];
+    await repoA.commit(owner, server, [], { x: 1 });
+    const conflictWithVersion = () => new ApiError('conflict', 409, {
+      detail: 'conflict', code: 'VERSION_CONFLICT', field_errors: [], meta: { server_version: 4 },
+    });
+    const apiA: ProjectGateway = { getProject: async () => copy(server), updateProject: async () => { throw conflictWithVersion(); },
+      saveLoss: async () => { throw conflictWithVersion(); }, deleteLoss: async () => {} };
+    const a = createProjectStore({ repository: repoA, api: apiA }); await a.getState().initialize(owner); await a.getState().renameProject('p', 'local graph');
+    const sent = deferred<ProjectDocument>(), release = deferred<ProjectDocument>();
+    const apiB: ProjectGateway = { ...apiA, updateProject: async project => { sent.resolve(copy(project)); return release.promise; } };
+    const b = createProjectStore({ repository: repoB, api: apiB }); await b.getState().initialize(owner);
+    const syncing = b.getState().sync(), request = await sent.promise;
+    const conflictSync = a.getState().sync(); await conflictSync;
+    await a.getState().resolveConflict('p', 'overwrite');
+    const afterDecision = await repoA.loadOwner(owner);
+    expect(afterDecision.lossGenerations.p?.x).toBe(2);
+    release.resolve({ ...copy(request), version: 5, losses: [card('x', 1)] }); await syncing;
+    const afterAck = await repoA.loadOwner(owner);
+    expect(afterAck.projects[0]?.losses.some(loss => loss.id === 'x')).toBe(false);
+    expect(afterAck.lossGenerations.p?.x).toBe(2);
+  });
+
+  it('does not downgrade newer conflict metadata for an exact same operation', async () => {
+    const name = `same-conflict-${crypto.randomUUID()}`, repoA = await openRepository(name), repoB = await openRepository(name);
+    repos.push(repoA, repoB);
+    const project = createEmptyProject('p', 'team'); project.version = 3; project.losses = [card()];
+    const failure = (version: number) => new ApiError('conflict', 409, {
+      detail: 'conflict', code: 'VERSION_CONFLICT', field_errors: [],
+      meta: { server_version: version, server_updated_at: `time-${version}` },
+    });
+    const baseApi: ProjectGateway = { getProject: async () => copy(project), updateProject: async () => { throw failure(9); },
+      saveLoss: async () => { throw failure(9); }, deleteLoss: async () => {} };
+    await repoA.commit(owner, project, []);
+    const seed = createProjectStore({ repository: repoA, api: baseApi }); await seed.getState().initialize(owner);
+    await seed.getState().saveLoss('p', { ...card(), observation: 'local' });
+    const sentA = deferred<void>(), releaseA = deferred<void>();
+    const storeA = createProjectStore({ repository: repoA, api: { ...baseApi, saveLoss: async () => { sentA.resolve(); await releaseA.promise; throw failure(8); } } });
+    await storeA.getState().initialize(owner);
+    const sentB = deferred<void>(), releaseB = deferred<void>();
+    const storeB = createProjectStore({ repository: repoB, api: { ...baseApi, saveLoss: async () => { sentB.resolve(); await releaseB.promise; throw failure(9); } } });
+    await storeB.getState().initialize(owner);
+    const syncA = storeA.getState().sync(); await sentA.promise;
+    const syncB = storeB.getState().sync(); await sentB.promise;
+    releaseB.resolve(); await syncB;
+    const newer = await repoA.loadOwner(owner);
+    expect(newer.outbox[0]).toMatchObject({ status: 'conflict', serverVersion: 9, serverUpdatedAt: 'time-9' });
+    releaseA.resolve(); await syncA;
+    const final = await repoA.loadOwner(owner);
+    expect(final.outbox[0]).toMatchObject({ status: 'conflict', serverVersion: 9, serverUpdatedAt: 'time-9' });
   });
 });
