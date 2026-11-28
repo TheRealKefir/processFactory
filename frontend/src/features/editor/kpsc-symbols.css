@@ -1,0 +1,28 @@
+.canvas-drawing{position:relative;height:100%}
+.canvas-area.kpsc-canvas{display:flex;flex-direction:column;min-height:0}
+.kpsc-canvas .canvas-drawing{position:relative;height:auto;flex:1;min-height:180px;overflow:hidden}
+.kpsc-services{flex-shrink:0;max-height:38%;overflow-y:auto;overflow-x:hidden;background:var(--bg-surface);border-top:1px solid var(--border-subtle)}
+.kpsc-legend{padding:0 16px 12px;font-size:12px;line-height:18px}
+.kpsc-legend summary{font-size:14px;font-weight:600;min-height:44px;display:list-item;padding:12px 0;cursor:pointer}
+.kpsc-legend-items{display:flex;align-items:center;gap:12px 24px;flex-wrap:wrap;margin-bottom:12px}
+.kpsc-legend-items>span{display:flex;align-items:center;gap:8px;max-width:100%}
+.kpsc-legend-items svg{width:44px;height:32px;flex-shrink:0;stroke:var(--diagram-line);fill:var(--bg-surface);stroke-width:1.5}
+.kpsc-legend p{margin:6px 0;color:var(--text-secondary);max-width:90ch}
+.kpsc-services .vsm-time{position:static;inset:auto;margin:0 16px;padding:12px 0;border:0;border-top:1px solid var(--border-subtle);font-size:12px;line-height:18px}
+.kpsc-canvas .diagram-node{stroke-width:1.5}
+.kpsc-canvas .diagram-node .kpsc-divider{stroke:var(--border-subtle);stroke-width:1}
+.kpsc-canvas .diagram-node text,.kpsc-canvas .diagram-edge text,.kpsc-wip text{font-size:12px;stroke:none;fill:var(--text-primary);font-variant-numeric:tabular-nums;pointer-events:none;user-select:none}
+.kpsc-canvas .diagram-node .node-title{font-size:14px}
+.kpsc-annotation{cursor:pointer;stroke:var(--diagram-line)}
+.kpsc-annotation-hit{fill:var(--bg-surface);stroke:none}
+.kpsc-edge-leader{fill:none;stroke:var(--diagram-line);stroke-width:1;stroke-dasharray:2 3;pointer-events:none}
+.kpsc-wip{stroke:var(--diagram-line);fill:var(--bg-surface);stroke-width:1.5;cursor:pointer}
+.kpsc-pile-base{fill:var(--bg-surface)}
+.kpsc-annotation:focus-visible,.kpsc-wip:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.kpsc-annotation:hover .kpsc-annotation-hit,.kpsc-wip:hover .kpsc-annotation-hit{fill:var(--bg-hover)}
+.kpsc-annotation[aria-pressed=true] .kpsc-annotation-hit{fill:var(--bg-selected)}
+.kpsc-edge-hit{stroke:transparent;stroke-width:14;fill:none}
+@media(max-width:1023px){.kpsc-legend-items{display:grid;grid-template-columns:1fr}.kpsc-services{max-height:35%}.kpsc-legend{padding-left:12px;padding-right:12px}.kpsc-services .vsm-time{margin:0 12px}}
+@media(max-width:1023px){.kpsc-canvas .canvas-drawing{display:flex;flex-direction:column}.kpsc-canvas .process-canvas{height:auto;flex:1;min-height:0}.kpsc-canvas .canvas-controls{position:static;flex:0 0 52px;align-items:center;padding:4px 8px;border-top:1px solid var(--border-subtle);background:var(--bg-surface)}}
+@media(pointer:coarse){.kpsc-canvas .canvas-controls button{min-height:44px;min-width:44px}}
+@media print{.canvas-area.kpsc-canvas{height:auto;overflow:visible}.kpsc-canvas .canvas-drawing{height:500px;flex:none}.kpsc-canvas .process-canvas{height:500px}.kpsc-services{max-height:none;overflow:visible}.kpsc-legend{break-inside:avoid}}

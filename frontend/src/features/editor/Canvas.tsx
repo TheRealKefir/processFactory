@@ -1,0 +1,196 @@
+import { useId, useRef, useState } from 'react';
+import type { PointerEvent } from 'react';
+import type { LossCase8D, ProcessSheet, SheetAnalysisResult } from '../../types/domain';
+import { collectMapProblems, mapObjectTitle } from './mapProblems';
+import {
+  KpscLegend, WarehouseGlyph, WipPileGlyph, formatKpscNumber, getEdgeAnnotationLanes, getInitialWip, placeAnnotation,
+} from './kpscSymbols';
+import type { AnnotationBox } from './kpscSymbols';
+import './map-problems.css';
+import './kpsc-symbols.css';
+
+interface Props {
+  onProblemSelect?: (id: string) => void;
+  losses?: LossCase8D[];
+  sheet: ProcessSheet;
+  analysis: SheetAnalysisResult;
+  selected: string | null;
+  onSelect: (id: string, additive?: boolean) => void;
+  selectedIds: string[];
+  onMove: (id: string, x: number, y: number) => void;
+  onConnect: (from: string, to: string) => void;
+  readOnly: boolean;
+  vsm: boolean;
+  grid: boolean;
+  connect: boolean;
+  viewport: { x: number; y: number; scale: number };
+  onViewport: (v: Props['viewport']) => void;
+}
+
+export function Canvas({
+  sheet, analysis, selected, selectedIds, onSelect, onMove, onConnect, readOnly, vsm, grid,
+  connect, viewport, onViewport, losses = [], onProblemSelect,
+}: Props) {
+  const svg = useRef<SVGSVGElement>(null);
+  const defsId = useId();
+  const gridId = `${defsId}-grid`, arrowId = `${defsId}-arrow`;
+  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
+  const [pan, setPan] = useState<{ x: number; y: number; vx: number; vy: number } | null>(null);
+  const [preview, setPreview] = useState<{ id: string; x: number; y: number } | null>(null);
+  const objects = [
+    ...sheet.groups.map(group => ({ ...group, kind: 'group' as const, title: `${group.code} · ${group.title}` })),
+    ...sheet.nodes.filter(node => sheet.viewLevel === 'steps' || node.kind !== 'step'),
+  ];
+  const position = (id: string) => {
+    const object = objects.find(item => item.id === id);
+    if (!object) return undefined;
+    return { ...object, ...(preview?.id === id ? preview : {}) };
+  };
+  const widthOf = (id: string) => sheet.groups.find(group => group.id === id)?.w ?? 180;
+  const heightOf = (id: string) => {
+    const group = sheet.groups.find(item => item.id === id);
+    return group ? sheet.viewLevel === 'steps' ? group.h : 100 : 80;
+  };
+  const point = (event: PointerEvent) => {
+    const rect = svg.current!.getBoundingClientRect();
+    return { x: (event.clientX - rect.left - viewport.x) / viewport.scale, y: (event.clientY - rect.top - viewport.y) / viewport.scale };
+  };
+  const metrics = new Map(analysis.stationMetrics.map(metric => [metric.stationId, metric]));
+  const buildLayout = (scale: number) => {
+    const problems = [...collectMapProblems(losses, sheet)].flatMap(([id, items]) => {
+      const object = position(id), edge = sheet.edges.find(item => item.id === id);
+      if (object) return [{ id, items, x: object.x + widthOf(id) + 22 / scale, y: object.y + 18 / scale }];
+      const a = edge && position(edge.from), b = edge && position(edge.to);
+      if (!edge || !a || !b) return [];
+      return [{ id, items, x: (a.x + widthOf(edge.from) + b.x) / 2, y: vsm ? Math.min(a.y, b.y) - 22 / scale : (a.y + b.y) / 2 + 40 - 30 / scale }];
+    });
+    const obstacles: AnnotationBox[] = [
+      ...objects.map(item => ({ x: position(item.id)!.x, y: position(item.id)!.y, width: widthOf(item.id), height: heightOf(item.id) })),
+      ...sheet.stickies.map(note => ({ x: note.x, y: note.y, width: 180, height: 90 })),
+      ...problems.map(problem => ({ x: problem.x - 22 / scale, y: problem.y - 22 / scale, width: 44 / scale, height: 44 / scale })),
+    ];
+    const anchors = sheet.edges.flatMap(edge => {
+      const a = position(edge.from), b = position(edge.to);
+      if (!a || !b) return [];
+      const ax = a.x + widthOf(edge.from), ay = a.y + 40, bx = b.x, by = b.y + 40, mx = (ax + bx) / 2;
+      const time = edge.timeValue === null || edge.timeUnit === null ? '—' : `${formatKpscNumber(edge.timeValue)} ${edge.timeUnit}`;
+      const label = `${edge.method} · ${edge.batchSize} шт · ${time}`;
+      const details = `Партия: ${formatKpscNumber(edge.batchSize)} шт · Время: ${time}`;
+      const labelWidth = vsm ? Math.max(Math.max(edge.method.length, details.length) * 7.3 + 24, 44 / scale) : label.length * 7 + 20;
+      return [{ edge, ax, ay, bx, by, mx, label, details, labelWidth }];
+    });
+    const lanes = getEdgeAnnotationLanes(anchors.map(item => item.edge), anchors.map(item => ({ left: item.mx - item.labelWidth / 2, right: item.mx + item.labelWidth / 2 })));
+    const calloutObstacles = [...obstacles];
+    const edges = anchors.map((anchor, index) => {
+      const { edge, ax, ay, bx, by, mx, label, details, labelWidth } = anchor;
+      const annotationHeight = Math.max(44, 44 / scale);
+      const callout = vsm ? placeAnnotation({ x: mx - labelWidth / 2, y: Math.min(ay, by) - 48 - annotationHeight - lanes[index]! * Math.max(48, annotationHeight + 8), width: labelWidth, height: annotationHeight }, calloutObstacles, 'above')
+        : { x: mx - labelWidth / 2, y: Math.min(ay, by) - 73, width: labelWidth, height: 24 };
+      if (vsm) calloutObstacles.push(callout);
+      const quantity = vsm ? getInitialWip(sheet.shiftConfig.initialWipByEdge, edge.id) : undefined;
+      const pileWidth = quantity === undefined ? 0 : Math.max(60 + `НЗП на старте: ${formatKpscNumber(quantity)} шт`.length * 7.3, 44 / scale);
+      const pile = quantity === undefined ? undefined : placeAnnotation({ x: mx - pileWidth / 2, y: Math.max(ay, by) + 8, width: pileWidth, height: annotationHeight }, calloutObstacles, 'below');
+      if (pile) calloutObstacles.push(pile);
+      return { edge, ax, ay, bx, by, mx, label, details, callout, quantity, pile };
+    });
+    return { problems, obstacles, edges };
+  };
+  const { problems, edges } = buildLayout(viewport.scale);
+  const fit = () => {
+    const rect = svg.current?.getBoundingClientRect();
+    let scale = 1;
+    for (let pass = 0; pass < 12; pass++) {
+      const layout = buildLayout(scale);
+      const bounds = vsm ? [...layout.obstacles, ...layout.edges.flatMap(item => [item.callout, ...(item.pile ? [item.pile] : [])])] : layout.obstacles;
+      const minX = Math.min(...bounds.map(item => item.x), 0), minY = Math.min(...bounds.map(item => item.y), 0);
+      const maxX = Math.max(...bounds.map(item => item.x + item.width), 600), maxY = Math.max(...bounds.map(item => item.y + item.height), 300);
+      const next = Math.max(.2, Math.min(1, (rect?.width ?? 800) / (maxX - minX + 80), Math.max(120, (rect?.height ?? 600) - 64) / (maxY - minY + 80)));
+      if (Math.abs(next - scale) < .001) break;
+      scale = Math.min(scale, next);
+    }
+    const layout = buildLayout(scale);
+    const bounds = vsm ? [...layout.obstacles, ...layout.edges.flatMap(item => [item.callout, ...(item.pile ? [item.pile] : [])])] : layout.obstacles;
+    const minX = Math.min(...bounds.map(item => item.x), 0), minY = Math.min(...bounds.map(item => item.y), 0);
+    let y = 30 - minY * scale;
+    const controls = svg.current?.parentElement?.querySelector<HTMLElement>('.canvas-controls');
+    const svgRect = svg.current?.getBoundingClientRect(), controlsRect = controls?.getBoundingClientRect();
+    if (controls && svgRect && controlsRect && getComputedStyle(controls).position === 'static') {
+      const controlsTop = controlsRect.top - svgRect.top;
+      const contentBottom = Math.max(...bounds.map(item => item.y + item.height), 300) * scale + y;
+      y -= Math.max(0, contentBottom + 8 - controlsTop);
+    }
+    onViewport({ x: 30 - minX * scale, y, scale });
+  };
+  return <section className={`canvas-area${vsm ? ' kpsc-canvas' : ''}`} aria-label={vsm ? 'Карта потока создания ценности' : 'Холст процесса'}>
+    <div className="canvas-drawing">
+      <svg ref={svg} className="process-canvas" onPointerDown={event => {
+        if (event.target !== event.currentTarget) return;
+        setPan({ x: event.clientX, y: event.clientY, vx: viewport.x, vy: viewport.y });
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }} onPointerMove={event => {
+        if (pan) onViewport({ ...viewport, x: pan.vx + event.clientX - pan.x, y: pan.vy + event.clientY - pan.y });
+        if (drag) { const p = point(event); setPreview({ id: drag.id, x: Math.round((p.x - drag.dx) / 20) * 20, y: Math.round((p.y - drag.dy) / 20) * 20 }); }
+      }} onPointerUp={() => {
+        if (drag && preview) onMove(drag.id, preview.x, preview.y);
+        setDrag(null); setPreview(null); setPan(null);
+      }} onPointerCancel={() => { setDrag(null); setPreview(null); setPan(null); }}>
+        <defs>
+          <pattern id={gridId} width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="var(--diagram-grid)" strokeWidth=".5" /></pattern>
+          <marker id={arrowId} viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--diagram-line)" /></marker>
+        </defs>
+        <g transform={`translate(${viewport.x},${viewport.y}) scale(${viewport.scale})`}>
+          {grid ? <rect x="-10000" y="-10000" width="20000" height="20000" fill={`url(#${gridId})`} pointerEvents="none" /> : null}
+          {edges.map(({ edge, ax, ay, bx, by, mx }) => <g key={edge.id} data-edge-id={edge.id} className={selectedIds.includes(edge.id) ? 'diagram-edge selected' : 'diagram-edge'} onClick={event => onSelect(edge.id, event.shiftKey)}>
+            <path className="kpsc-edge-hit" d={`M${ax} ${ay}H${mx}V${by}H${bx}`} />
+            <path className="material-flow" d={`M${ax} ${ay}H${mx}V${by}H${bx}`} fill="none" markerEnd={`url(#${arrowId})`} />
+          </g>)}
+          {objects.map(item => {
+            const pos = position(item.id)!, metric = metrics.get(item.id), group = sheet.groups.find(value => value.id === item.id);
+            const width = widthOf(item.id), height = heightOf(item.id), errors = analysis.errors.some(error => error.entityIds.includes(item.id));
+            const title = item.kind === 'step' ? `${item.stepNo ?? '—'}. ${item.title}` : item.title;
+            const rawTime = 'timeValue' in item && item.timeValue !== null && item.timeUnit !== null ? `${formatKpscNumber(item.timeValue)} ${item.timeUnit}` : '—';
+            const time = metric?.elapsedCycleSec !== null && metric?.elapsedCycleSec !== undefined ? `${formatKpscNumber(metric.elapsedCycleSec)} сек` : rawTime;
+            return <g key={item.id} data-entity-id={item.id} className={`diagram-node ${selectedIds.includes(item.id) ? 'selected' : ''} ${metric?.isOverTakt ? 'overloaded' : ''} ${errors ? 'invalid' : ''}`} transform={`translate(${pos.x},${pos.y})`} onPointerDown={event => {
+              event.stopPropagation();
+              if (connect && !readOnly) { if (selected && selected !== item.id) onConnect(selected, item.id); else onSelect(item.id); return; }
+              if (event.shiftKey || !selectedIds.includes(item.id)) onSelect(item.id, event.shiftKey);
+              if (!readOnly) { const p = point(event); setDrag({ id: item.id, dx: p.x - item.x, dy: p.y - item.y }); event.currentTarget.setPointerCapture(event.pointerId); }
+            }}>
+              <title>{title}</title>
+              {vsm && item.kind === 'warehouse' ? <WarehouseGlyph title={item.title} stockQty={item.stockQty} /> : <>
+                <rect width={width} height={height} rx="4" />
+                {vsm ? <path className="kpsc-divider" d={`M0 32H${width}`} /> : null}
+                <text x="12" y="24" className="node-title">{title.length > 27 ? title.slice(0, 26) + '…' : title}</text>
+                <text x="12" y={vsm ? 50 : 46}>{item.kind === 'warehouse' ? 'Доступно: ' + (item.stockQty ?? 'не задано') : item.kind === 'output' ? 'Готовая продукция' : item.kind === 'ref' ? 'Переход к листу' : `${time} · ${item.staff} чел.`}</text>
+                {metric ? <text x="12" y={vsm ? 69 : 66}>{metric.loadPct === null ? 'Такт не подтверждён' : `Загрузка ${formatKpscNumber(Math.round(metric.loadPct * 10) / 10)}%`}</text> : null}
+              </>}
+              {errors ? <text x={width - 22} y="24" className="error-text">!</text> : null}
+              {!vsm && group && sheet.viewLevel === 'steps' ? sheet.nodes.filter(node => node.stationGroupId === group.id).map((node, index) => <text key={node.id} x="12" y={90 + index * 24}>{node.stepNo}. {node.title} · {node.timeValue ?? '—'} {node.timeUnit ?? ''}</text>) : null}
+            </g>;
+          })}
+          {sheet.stickies.map(note => <g key={note.id} className="diagram-sticky" transform={`translate(${note.x},${note.y})`} onClick={event => onSelect(note.id, event.shiftKey)}><rect width="180" height="90" rx="4" /><text x="12" y="24">{note.text.slice(0, 25)}</text></g>)}
+          {edges.map(({ edge, ax, ay, bx, by, mx, label, details, callout, quantity, pile }) => <g key={edge.id} className={selectedIds.includes(edge.id) ? 'diagram-edge selected' : 'diagram-edge'}>
+            <path className="kpsc-edge-leader" d={`M${mx} ${callout.y + callout.height}V${Math.min(ay, by)}`} />
+            <g className="kpsc-annotation" role="button" tabIndex={0} aria-pressed={selectedIds.includes(edge.id)}
+              aria-label={`Материальный поток: ${edge.method}. ${details}`} data-edge-id={edge.id}
+              onPointerDown={event => event.stopPropagation()} onClick={event => onSelect(edge.id, event.shiftKey)}
+              onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(edge.id); } }}>
+              <title>{mapObjectTitle(sheet, edge.id)}. {details}</title>
+              <rect className="kpsc-annotation-hit" x={callout.x} y={callout.y} width={callout.width} height={callout.height} />
+              {vsm ? <><text x={callout.x + 12} y={callout.y + callout.height / 2 - 6}>{edge.method}</text><text x={callout.x + 12} y={callout.y + callout.height / 2 + 12}>{details}</text></> : <text x={mx} y={callout.y + 17} textAnchor="middle" style={{ fontSize: 12 }}>{label}</text>}
+            </g>
+            {pile && quantity !== undefined ? <><path className="kpsc-edge-leader" d={`M${mx} ${Math.max(ay, by)}V${pile.y}`} /><WipPileGlyph edgeId={edge.id} quantity={quantity} x={pile.x + 4} y={pile.y + pile.height / 2 - 15} scale={viewport.scale} onSelect={onSelect} /></> : null}
+          </g>)}
+        </g>
+      </svg>
+      {problems.map(({ id, items, x, y }) => {
+        const title = mapObjectTitle(sheet, id), count = items.length;
+        return <button key={id} type="button" className="map-problem-marker" style={{ left: viewport.x + x * viewport.scale, top: viewport.y + y * viewport.scale }} aria-label={count === 1 ? `Проблема №${items[0]!.number}, ${title}` : `${count} проблемы, ${title}`} onClick={() => { onSelect(id); onProblemSelect?.(id); }}>
+          <svg viewBox="0 0 28 28" aria-hidden="true"><polygon points="14,0 17,7 25,5 23,13 28,18 20,21 20,28 14,24 8,28 8,21 0,18 5,13 3,5 11,7" /><text x="14" y="18" textAnchor="middle">{count === 1 ? items[0]!.number : `×${count}`}</text></svg>
+        </button>;
+      })}
+      <div className="canvas-controls"><button onClick={() => onViewport({ ...viewport, scale: Math.max(.2, viewport.scale - .1) })} aria-label="Уменьшить масштаб">−</button><button onClick={() => onViewport({ x: 0, y: 0, scale: 1 })}>{Math.round(viewport.scale * 100)}%</button><button onClick={() => onViewport({ ...viewport, scale: Math.min(3, viewport.scale + .1) })} aria-label="Увеличить масштаб">+</button><button onClick={fit}>Вписать</button></div>
+    </div>
+    {vsm ? <div className="kpsc-services"><KpscLegend /><div className="vsm-time"><strong>Временная лестница</strong><span>Обработка: {analysis.simulation?.vaTimeSec ?? '—'} компонент·с</span><span>Ожидание и транспорт: {analysis.simulation?.nvaTimeSec ?? '—'} компонент·с</span><small>Агрегатные компонент-секунды не являются разложением индивидуального ВПП.</small></div></div> : null}
+  </section>;
+}
