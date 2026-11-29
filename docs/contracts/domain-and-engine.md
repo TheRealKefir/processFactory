@@ -1,7 +1,7 @@
 # Контракт доменной модели и расчётного ядра (`domain-and-engine.md`)
 
-- **Версия контракта:** `schemaVersion = 2`, `engineVersion = "2.0.0-provisional"`
-- **Статус:** Заморожено на Волне 0 (числовые/финансовые допущения помечены `PROVISIONAL` до закрытия `docs/open-questions.md`)
+- **Версия контракта:** входной `schemaVersion = 2`; baseline `engineVersion = "2.0.0-provisional"`, принятая целевая версия Q0 — **`"2.1.0-provisional"`** ([ADR-0005](../decisions/ADR-0005-des-buffer-history.md)). До реализации Q0 код может оставаться на baseline; принятие не означает готовность реализации.
+- **Статус:** Заморожено на Волне 0; 29.11.2026 root принял только additive Q0 output contract (§4.6). Числовые/финансовые допущения остаются `PROVISIONAL`; H/M/schema v3 не приняты этим дополнением.
 - **Целевые файлы реализации (Волна 1):**
   - `frontend/src/types/domain.ts`
   - `frontend/src/engine/*` (`index.ts`, `validator.ts`, `criticalPath.ts`, `simulator.ts`, `metrics.ts`, `nzpAndFinance.ts`, `optimizer.ts`, `hash.ts`)
@@ -24,7 +24,7 @@
 
 ```ts
 export const CURRENT_SCHEMA_VERSION = 2 as const;
-export const CURRENT_ENGINE_VERSION = '2.0.0-provisional' as const;
+export const CURRENT_ENGINE_VERSION = '2.1.0-provisional' as const; // Целевая версия принятого Q0; input schema не меняется
 
 export type TimeUnit = 'сек' | 'мин' | null;
 
@@ -405,6 +405,7 @@ export type DiagnosticCode =
   | 'PROVISIONAL_PLAN_PROFILE'
   | 'PROVISIONAL_QUALITY_APPROXIMATION'
   | 'BOTTLENECK_ESTIMATE_ONLY'
+  | 'BUFFER_HISTORY_LIMIT_EXCEEDED' // Q0: warning, история недоступна; агрегаты DES продолжают рассчитываться
   | 'CROSS_VERSION_COMPARISON';
 
 export interface ValidationDiagnostic {
@@ -496,7 +497,37 @@ export type TaktStatus =
   | 'OVER_TAKT'                  // Хотя бы одна станция > 100%
   | 'NOT_APPLICABLE';            // Граф невалиден или времена не заданы
 
+/** Q0: точное состояние одного расчётного ребра, не стоимость/суммарный НЗП. */
+export interface EdgeBufferState {
+  edgeId: string;
+  readyQty: number;
+  inTransitQty: number;
+  receivedQty: number;
+}
+
+export interface EdgeBufferChange extends EdgeBufferState {
+  timeSec: number;
+  observationSequence: number;
+  cause: 'release' | 'transport_start' | 'transport_arrive' | 'station_start';
+}
+
+export type EdgeBufferHistory = {
+  timelineVersion: 1;
+  source: 'simulation';
+  status: 'available';
+  initial: EdgeBufferState[];
+  changes: EdgeBufferChange[];
+  final: EdgeBufferState[];
+} | {
+  timelineVersion: 1;
+  source: 'simulation';
+  status: 'not_recorded' | 'limit_exceeded';
+  final: EdgeBufferState[];
+};
+
 export interface SimulationResult {
+  /** Optional только для чтения исторических run; новый успешный DES задаёт поле. */
+  edgeBufferHistory?: EdgeBufferHistory;
   completed: boolean;
   horizonSec: number;
   rawOutput: number;             // Всего дошедших до выхода (до/без вычета внешнего брака)
@@ -685,3 +716,40 @@ export interface SheetAnalysisResult {
     - `pei_batch_1`: перевод `batchSize -> 1` (с указанием явных предусловий и предупреждением, если `method/timeValue` заданы как предположение);
     - `rebalance_bottleneck`: перенос дочерних `step` узлов с перегруженной незаблокированной (`!locked`) станции на соседние незаблокированные станции с сохранением топологического порядка шагов (нельзя переносить шаг через predecessor/successor или при нарушении `tooling`/`requiredSkill`/`otk`).
   - Возвращает `before`, `after`, `delta` и список перемещённых шагов `movedSteps`.
+
+### 4.6 Q0 — публичная история буферов (принято 29.11.2026)
+
+**Решение:** [ADR-0005](../decisions/ADR-0005-des-buffer-history.md). Изменяется только наблюдаемость текущей DES и сохранение её результата. Конечная подача в `t=0`, полные партии, fork/AND, ресурсы, начальный WIP, качество и входной schema v2 прежние. Неизвестные BOM/supply ФП или частота графика не являются блокерами Q0.
+
+**Данные:** `EdgeBufferState` выше содержит safe integer >=0. `readyQty` — выпущено источником/станцией, ожидает отправки; `inTransitQty` — перевозит транспорт; `receivedQty` — доставлено, ожидает запуска downstream. Только расчётные edge IDs; initial/final полные и отсортированы по ID. `EdgeBufferChange` — абсолютный post-state одного изменённого ребра, не snapshot всех рёбер. Нет глобальной интерпретации суммы через fork/AND как количества изделий или денежного НЗП.
+
+| Место мутации | Наблюдение | Локальный учёт |
+|---|---|---|
+| После размещения explicit WIP, перед первым `wake()` | `initial` | Обычный edge: received = effective initial WIP, остальные 0. WIP к output уже выпущен в `t=0`, его initial state нулевой. Исходный `initialWipByEdge` при этом не меняется. |
+| `release()` после добавления в ready каждого исходящего ребра | cause `release` | ready +=1. У fork наблюдается каждое ребро по текущей модели, без изменения recipe. |
+| Dispatch полной партии после установки inTransit | `transport_start` | ready -= batch, inTransit += batch, occupancy не меняется. |
+| Обработка всей прибывшей партии | `transport_arrive` | inTransit -= batch; обычный получатель received += batch, output-получатель received=0 и raw output += batch. |
+| Потребление каждого входа при запуске станции | `station_start` | received -=1 с каждого AND-входа. |
+| Окончание обработки/заблокированный station slot | Нет edge change до release | Обработка и заблокированная единица не учитываются в edge occupancy заранее. |
+
+`occupancy = readyQty + inTransitQty + receivedQty`. Для обычного edge: `occupancy(t) = initialOccupancy + releases - stationConsumes`; для output edge вычитаются прибывшие output units. Final occupancy в точности равна `SimulationRun.remainingByEdge[edgeId]`, capacity — прежняя. Невыпущенный складской материал и station slots не добавляются к рёбрам.
+
+**Порядок:** отдельный `observationSequence` 0,1,… только для changes. Observer не использует `nextSequence()` и не меняет scheduler/trace/event cap/ресурсы. `timeSec` конечен в `[0,horizonSec]`. При одном timestamp сохраняется порядок реальных мутаций. Срез — после всех changes с `timeSec <= t`; никаких линейных интерполяций. В `t=0` учитываются также нулевые transport/process transitions, initial сам по себе — только технический срез до wake.
+
+**Pure reader:** `frontend/src/engine/bufferHistory.ts`, экспорт через `engine/index.ts`:
+
+```ts
+edgeBuffersAt(history: EdgeBufferHistory, timeSec: number, horizonSec: number): EdgeBufferState[] | null
+```
+
+Reader сначала проверяет finite `horizonSec >=0` и finite `timeSec` в `[0,horizonSec]`, иначе `RangeError`; затем при status != available возвращает null. Available: применяет prefix changes к initial, возвращает **новый** полный отсортированный массив, не мутирует history. Caller проверяет optional поле исторического summary до вызова; отсутствие не заменяется empty array/нулевым final. Ряд не сохраняется в ProcessSheet, playback time не участвует в inputHash/undo.
+
+**Лимит:** `MAX_BUFFER_HISTORY_CHANGES=200_000`. Попытка записать change 200 001 переводит history в `limit_exceeded` без initial/changes; prefix освобождается, DES продолжается и final остаётся точным. Добавляется один warning `BUFFER_HISTORY_LIMIT_EXCEEDED`, `fieldPath='simulation.edgeBufferHistory'`, `entityIds=[]`; русское сообщение: «История очередей не записана: превышен лимит 200 000 изменений. Итоговое состояние буферов доступно.» Старые числовые агрегаты/trace unchanged; новые history/metadata и warning не участвуют в сравнении numeric parity. Пространство наблюдателя O(E+M), без O(E×events) snapshots.
+
+**Сохранение:** `runToDto` создаёт компактный summary: существующие поля сохраняются, `simulation.edgeBufferHistory` становится `{timelineVersion:1,source:'simulation',status:'not_recorded',final}`. Если у legacy analysis history отсутствует, поле не синтезируется и final не выдумывается; однако старый analysis нельзя отправлять как новый прогон без fresh analyze. Компактная проекция строится **до** deep clone, sheet/analysis не мутируются. Новое поле не должно проникать в project JSON/IndexedDB/outbox или draft run в полном виде. Backend DTO/SQL и общий guard `2_000_000` байт не меняются; сохранение больших самих входов может быть отклонено прежним guard, Q0 не повышает лимит.
+
+**Версии:** новый engine `2.1.0-provisional`, вход schema `2`. `computeInputHash` уже включает CURRENT_ENGINE_VERSION: bump намеренно даёт новый hash при прежнем input projection; `hash.ts` изменять ради Q0 не нужно. Stored run 2.0 остаётся append-only со старым hash/engine/summary; historical GET не проходит current-run stale check и не переписывает metadata. `runToDto` перед сохранением проверяет analysis engineVersion=current, metadata schemaVersion=sheet.schemaVersion=CURRENT_SCHEMA_VERSION, иначе typed `RUN_ANALYSIS_STALE`; затем проверяет текущий hash и прежние gates. Новый `analyzeSheet(old.input_snapshot)` — отдельный прогноз новой версии, не восстановление старого результата. Разные engine/schema versions при сравнении явно обозначаются.
+
+Backend `engine_version` — строка длиной 1…32 и summary — JSON dict; FE run decoder допускает разные строковые версии. Missing history → «История очередей не сохранена», без final; `not_recorded` → тот же unavailable playback, но известен сохранённый final; `limit_exceeded` → unavailable playback с причиной и точным final. Эти режимы не являются нулевой очередью и не изменяют stored snapshot при чтении.
+
+**Проверки и handoff:** exact file ownership и команды — [ADR-0005 §4–5](../decisions/ADR-0005-des-buffer-history.md#4-implementer-handoff-и-порядок). Обязательны parity прежних агрегатов/trace, финальный local accounting, t=0/output WIP, coincident/zero transport, finite capacity/partial batch/AND/fork/shared logist, лимит 200 000/200 001, reader failures/no mutation, legacy missing/not_recorded, current-save version-stale и компактный DTO. UI обозначает все значения модельными; ручные marks/исходные нормы/производственная приёмка ФП этим контрактом не меняются.
