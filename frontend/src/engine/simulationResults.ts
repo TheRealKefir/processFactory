@@ -75,6 +75,11 @@ export function buildSimulationResult(settings: SimulationSettings, sheet: Proce
   const middle = Math.floor(goodLeadTimes.length / 2);
   const firstGood = good[0]?.leadTimeSec ?? null;
   const diagnostics = [...settings.diagnostics];
+  if (runtime.edgeBufferHistory.status === 'limit_exceeded') diagnostics.push(simulationDiagnostic(
+    'BUFFER_HISTORY_LIMIT_EXCEEDED',
+    'История очередей не записана: превышен лимит 200 000 изменений. Итоговое состояние буферов доступно.',
+    'simulation.edgeBufferHistory',
+  ));
   if (runtime.stalled) diagnostics.push(simulationDiagnostic('SIMULATION_STALLED', 'Поток остановился с остатком НЗП: неполная партия, недостающий комплект или заблокированный буфер.'));
   const stationMetrics: StationMetrics[] = [...settings.graph.stations]
     .filter((s) => runtime.serviceByStation.has(s.id)).sort((a, b) => compareIds(a.id, b.id)).map((station) => {
@@ -90,6 +95,7 @@ export function buildSimulationResult(settings: SimulationSettings, sheet: Proce
   const logistBusyTimeSec = sumTime(runtime.logistIntervals, horizonSec);
   const result: SimulationRun = {
     simulation: {
+      edgeBufferHistory: runtime.edgeBufferHistory,
       completed: runtime.completed, horizonSec, rawOutput: outputs.length, goodOutput: good.length,
       defectUnits: outputs.filter((output) => output.status === 'defect').length,
       reworkUnits: outputs.filter((output) => output.status === 'rework').length,

@@ -2,7 +2,7 @@
   "fixtureId": "bottleneck_and_batch",
   "status": "PROVISIONAL_HYPOTHESIS",
   "sourceRef": "Синтетическая фикстура конструктора: узкое место >100% такта, партия 2 шт, общий логист Тележка, брак 66.7%, метизы и неподтверждённые единицы",
-  "engineVersion": "2.0.0-provisional",
+  "engineVersion": "2.1.0-provisional",
   "schemaVersion": 2,
   "inputSheet": {
     "id": "fixture_bottleneck_batch",

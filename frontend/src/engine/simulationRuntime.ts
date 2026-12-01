@@ -1,4 +1,5 @@
-import type { NormalizedEdge, NormalizedStation } from '../types/domain';
+import type { EdgeBufferChange, EdgeBufferState, NormalizedEdge, NormalizedStation } from '../types/domain';
+import { createBufferHistoryRecorder } from './bufferHistory';
 import { compareEventKeys, createEventQueue, type EventKey } from './eventQueue';
 import { compareIds } from './graphValidation';
 import { MAX_COMPONENTS, MAX_EVENTS, rejectSimulation } from './simulationPreflight';
@@ -67,6 +68,7 @@ export function executeSimulation(settings: SimulationSettings): RuntimeResult {
   const logists = Array.from({ length: settings.logistCapacity }, () => false);
   const slots: Slot[] = [];
   const sources = new Map<string, Fifo<Unit>>();
+  let bufferHistory: ReturnType<typeof createBufferHistoryRecorder>;
   let sequence = 0, unitSequence = 0, eventCount = 0, now = 0, nvaTimeSec = 0, runtimeWork = 0;
 
   function accountWork(count: number): void {
@@ -95,6 +97,12 @@ export function executeSimulation(settings: SimulationSettings): RuntimeResult {
     queue.push({ timeSec, eventSequence: nextSequence(), entityId, payload });
   }
   function occupancy(state: EdgeState): number { return state.ready.length + state.received.length + state.inTransit; }
+  function bufferState(state: EdgeState): EdgeBufferState {
+    return { edgeId: state.edge.id, readyQty: state.ready.length, inTransitQty: state.inTransit, receivedQty: state.received.length };
+  }
+  function observe(state: EdgeState, cause: EdgeBufferChange['cause']): void {
+    bufferHistory.record(bufferState(state), now, cause);
+  }
   function hasRoom(stationId: string): boolean {
     accountWork(outgoing.get(stationId)!.length);
     return outgoing.get(stationId)!.every((state) => state.edge.bufferCapacity === null || occupancy(state) < state.edge.bufferCapacity);
@@ -105,6 +113,7 @@ export function executeSimulation(settings: SimulationSettings): RuntimeResult {
     accountWork(outgoing.get(stationId)!.length);
     for (const state of outgoing.get(stationId)!) {
       state.ready.push({ unit: makeUnit(enteredAtSec), timeSec: now, eventSequence: nextSequence() });
+      observe(state, 'release');
     }
   }
 
@@ -129,6 +138,7 @@ export function executeSimulation(settings: SimulationSettings): RuntimeResult {
       else state.received.push(unit);
     }
   }
+  bufferHistory = createBufferHistoryRecorder([...edges.values()].map(bufferState));
 
   function finishOutput(outputId: string, unit: Unit): void {
     retire(unit);
@@ -188,6 +198,7 @@ export function executeSimulation(settings: SimulationSettings): RuntimeResult {
       const units: Unit[] = [];
       for (let i = 0; i < edge.batchSize; i++) units.push(state.ready.shift().unit);
       state.inTransit = units.length;
+      observe(state, 'transport_start');
       if (logist !== null) {
         logists[logist] = true;
         logistIntervals.push({ start: now, end: now + edge.transportTimeSec! });
@@ -210,6 +221,7 @@ export function executeSimulation(settings: SimulationSettings): RuntimeResult {
       let enteredAtSec = now;
       for (const state of inputs) {
         const unit = state.received.shift();
+        observe(state, 'station_start');
         enteredAtSec = Math.min(enteredAtSec, unit.enteredAtSec);
         retire(unit);
       }
@@ -255,6 +267,7 @@ export function executeSimulation(settings: SimulationSettings): RuntimeResult {
       if (graph.outputIds.includes(state.edge.to)) finishOutput(state.edge.to, unit);
       else state.received.push(unit);
     }
+    observe(state, 'transport_arrive');
   }
 
   wake();
@@ -270,6 +283,7 @@ export function executeSimulation(settings: SimulationSettings): RuntimeResult {
   }
   for (const unit of active.values()) if (unit.waitingSince !== null) nvaTimeSec += horizonSec - unit.waitingSince;
   return {
+    edgeBufferHistory: bufferHistory.finish([...edges.values()].map(bufferState)),
     completed: active.size === 0, stalled: exhausted && active.size > 0, outputs, trace,
     remainingByEdge: Object.fromEntries([...edges].map(([id, state]) => [id, occupancy(state)])),
     serviceByStation, processedByStation, logistIntervals, nvaTimeSec,

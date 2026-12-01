@@ -77,11 +77,11 @@ describe('computeInputHash', () => {
   });
 
   it('includes the engine version in a canonical calculation envelope', () => {
-    // Fixed digest of the complete empty projection with engineVersion "2.0.0-provisional".
+    // Independently verified with Python hashlib SHA-256 over canonical JSON, engineVersion 2.1.
     const input = {
       schemaVersion: 2, groups: [], nodes: [], edges: [], shiftConfig: {}, manualMarks: [],
       nzpItems: [], safety: {}, personnel: {}, finance: {}, testDivZeroMode: false,
     } as unknown as ProcessSheet;
-    expect(computeInputHash(input)).toBe('251aaf00d7706f3d9ebbc383cf6b6d4c98eae7137df4839440cc9fa2a6e72dc8');
+    expect(computeInputHash(input)).toBe('6a8ab9daabeb5fea31f37140acb8e917d9f4e27e0b67902867b8dd1837c27e6a');
   });
 });

@@ -6,3 +6,4 @@ export { runDiscreteSimulation, runFiniteSimulation, SimulationInputError } from
 export { computeMetricsAndBzp, resolveMetricsOutput } from './metrics';
 export { calculateNzp, calculateFinance } from './nzpAndFinance';
 export { computeInputHash } from './hash';
+export { edgeBuffersAt } from './bufferHistory';

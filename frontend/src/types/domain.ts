@@ -1,11 +1,11 @@
 /**
  * Канонические типы доменной модели и расчётного ядра.
- * Версия контракта: schemaVersion = 2, engineVersion = '2.0.0-provisional'.
+ * Версия контракта: schemaVersion = 2, engineVersion = '2.1.0-provisional'.
  * Модуль полностью изолирован от React, DOM, сети и Web Storage.
  */
 
 export const CURRENT_SCHEMA_VERSION = 2 as const;
-export const CURRENT_ENGINE_VERSION = '2.0.0-provisional' as const;
+export const CURRENT_ENGINE_VERSION = '2.1.0-provisional' as const;
 
 export type TimeUnit = 'сек' | 'мин' | null;
 
@@ -366,6 +366,7 @@ export type DiagnosticCode =
   | 'PROVISIONAL_QUALITY_APPROXIMATION'
   | 'SIMULATION_INPUT_UNSUPPORTED'
   | 'SIMULATION_LIMIT_EXCEEDED'
+  | 'BUFFER_HISTORY_LIMIT_EXCEEDED'
   | 'SIMULATION_STALLED'
   | 'PROVISIONAL_SIMULATION_POLICY'
   | 'BOTTLENECK_ESTIMATE_ONLY'
@@ -458,7 +459,37 @@ export type TaktStatus =
   | 'OVER_TAKT'
   | 'NOT_APPLICABLE';
 
+/** Exact model quantities on one calculated edge; not monetary or total WIP. */
+export interface EdgeBufferState {
+  edgeId: string;
+  readyQty: number;
+  inTransitQty: number;
+  receivedQty: number;
+}
+
+export interface EdgeBufferChange extends EdgeBufferState {
+  timeSec: number;
+  observationSequence: number;
+  cause: 'release' | 'transport_start' | 'transport_arrive' | 'station_start';
+}
+
+export type EdgeBufferHistory = {
+  timelineVersion: 1;
+  source: 'simulation';
+  status: 'available';
+  initial: EdgeBufferState[];
+  changes: EdgeBufferChange[];
+  final: EdgeBufferState[];
+} | {
+  timelineVersion: 1;
+  source: 'simulation';
+  status: 'not_recorded' | 'limit_exceeded';
+  final: EdgeBufferState[];
+};
+
 export interface SimulationResult {
+  /** Optional for historical snapshots; every new successful DES supplies it. */
+  edgeBufferHistory?: EdgeBufferHistory;
   completed: boolean;
   horizonSec: number;
   rawOutput: number;

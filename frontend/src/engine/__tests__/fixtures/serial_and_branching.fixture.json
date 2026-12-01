@@ -2,7 +2,7 @@
   "fixtureId": "serial_and_branching",
   "status": "PROVISIONAL_HYPOTHESIS",
   "sourceRef": "Синтетическая фикстура конструктора: ветвление и слияние с группой шагов, станочной веткой и ОТК",
-  "engineVersion": "2.0.0-provisional",
+  "engineVersion": "2.1.0-provisional",
   "schemaVersion": 2,
   "inputSheet": {
     "id": "fixture_serial_branching",

@@ -1,5 +1,5 @@
 import type {
-  ComputedShiftMark, NormalizedGraph, PersonnelMetrics, SimulationResult,
+  ComputedShiftMark, EdgeBufferHistory, NormalizedGraph, PersonnelMetrics, SimulationResult,
   StationMetrics, ValidationDiagnostic,
 } from '../types/domain';
 
@@ -50,6 +50,7 @@ export interface SimulationSettings {
 
 export interface ServiceInterval { start: number; end: number }
 export interface RuntimeResult {
+  edgeBufferHistory: EdgeBufferHistory;
   completed: boolean;
   stalled: boolean;
   outputs: Omit<OutputRecord, 'status'>[];

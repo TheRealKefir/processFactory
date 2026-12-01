@@ -60,7 +60,7 @@ describe('Task 1: Канонические типы, миграции, фабр�
 
   it('экспортирует канонические версии схемы и ядра', () => {
     expect(CURRENT_SCHEMA_VERSION).toBe(2);
-    expect(CURRENT_ENGINE_VERSION).toBe('2.0.0-provisional');
+    expect(CURRENT_ENGINE_VERSION).toBe('2.1.0-provisional');
   });
 
   it('DEFAULT_SAFETY_VIOLATIONS содержит ровно 8 стандартных пунктов ОТ из §3.5', () => {
