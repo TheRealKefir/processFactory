@@ -4,6 +4,67 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { NumericDraftContext, NumericField, type SharedNumericDraft } from './NumericField';
 afterEach(cleanup);
 describe('numeric draft fields',()=>{
+ it('acknowledges a successful scoped save after unmount and restores the saved value cleanly',async()=>{
+  let finish!:()=>void;const pending=new Promise<void>(resolve=>{finish=resolve;});
+  const cache=new Map<string,SharedNumericDraft>(), validity=vi.fn();
+  const component=(value:number)=> <NumericDraftContext.Provider value={{scope:'sheet:node',cache}}><NumericField label="Время" fieldKey="duration" value={value} onCommit={()=>pending} onValidity={validity}/></NumericDraftContext.Provider>;
+  const view=render(component(3));
+  fireEvent.change(screen.getByLabelText('Время'),{target:{value:'7'}});fireEvent.blur(screen.getByLabelText('Время'));view.unmount();
+  await act(async()=>{finish();await pending;});
+  expect(cache.has('sheet:node:duration')).toBe(false);
+  expect(validity).toHaveBeenLastCalledWith(true,'sheet:node:duration');
+  render(component(7));expect((screen.getByLabelText('Время') as HTMLInputElement).value).toBe('7');
+  expect(cache.size).toBe(0);
+ });
+ it('cleans the restored instance when its submitted revision finishes after remount',async()=>{
+  let finish!:()=>void;const pending=new Promise<void>(resolve=>{finish=resolve;});
+  const cache=new Map<string,SharedNumericDraft>();
+  const component=(value:number)=> <NumericDraftContext.Provider value={{scope:'sheet:node',cache}}><NumericField label="Время" value={value} onCommit={()=>pending}/></NumericDraftContext.Provider>;
+  const view=render(component(3));fireEvent.change(screen.getByLabelText('Время'),{target:{value:'7'}});fireEvent.blur(screen.getByLabelText('Время'));view.unmount();
+  const second=render(component(7));await act(async()=>{finish();await pending;});
+  second.rerender(component(9));
+  expect((screen.getByLabelText('Время') as HTMLInputElement).value).toBe('9');expect(cache.size).toBe(0);
+ });
+ it.each(['9','7'])('preserves a newer remounted draft (%s) when an old save succeeds',async newer=>{
+  let finish!:()=>void;const pending=new Promise<void>(resolve=>{finish=resolve;});
+  const cache=new Map<string,SharedNumericDraft>(), validity=vi.fn();
+  const component=()=> <NumericDraftContext.Provider value={{scope:'sheet:node',cache}}><NumericField label="Время" value={3} onCommit={()=>pending} onValidity={validity}/></NumericDraftContext.Provider>;
+  const view=render(component());fireEvent.change(screen.getByLabelText('Время'),{target:{value:'7'}});fireEvent.blur(screen.getByLabelText('Время'));view.unmount();
+  const second=render(component());fireEvent.change(screen.getByLabelText('Время'),{target:{value:'8'}});fireEvent.change(screen.getByLabelText('Время'),{target:{value:newer}});
+  await act(async()=>{finish();await pending;});
+  expect(cache.get('sheet:node:Время')).toMatchObject({text:newer,dirty:true});
+  expect(validity).toHaveBeenLastCalledWith(false,'sheet:node:Время');
+  second.unmount();render(component());expect((screen.getByLabelText('Время') as HTMLInputElement).value).toBe(newer);
+ });
+ it('retains a failed scoped save after unmount for a later retry',async()=>{
+  let fail!:(error:Error)=>void;const pending=new Promise<void>((_resolve,reject)=>{fail=reject;});
+  const cache=new Map<string,SharedNumericDraft>(), validity=vi.fn();
+  const component=()=> <NumericDraftContext.Provider value={{scope:'sheet:node',cache}}><NumericField label="Время" value={3} onCommit={()=>pending} onValidity={validity}/></NumericDraftContext.Provider>;
+  const view=render(component());fireEvent.change(screen.getByLabelText('Время'),{target:{value:'7'}});fireEvent.blur(screen.getByLabelText('Время'));view.unmount();
+  await act(async()=>{fail(new Error('Storage unavailable'));});
+  expect(cache.get('sheet:node:Время')).toMatchObject({text:'7',dirty:true});
+  render(component());expect((screen.getByLabelText('Время') as HTMLInputElement).value).toBe('7');
+  expect(validity).toHaveBeenLastCalledWith(false,'sheet:node:Время');
+ });
+ it('discards invalid scoped input with Escape and restores the saved number',()=>{
+  const cache=new Map<string,SharedNumericDraft>(), validity=vi.fn(), commit=vi.fn();
+  render(<NumericDraftContext.Provider value={{scope:'sheet:node',cache}}><NumericField label="Время" value={3} min={0} onCommit={commit} onValidity={validity}/></NumericDraftContext.Provider>);
+  const field=screen.getByLabelText('Время') as HTMLInputElement;
+  fireEvent.change(field,{target:{value:'-1'}});fireEvent.keyDown(field,{key:'Escape'});
+  expect(field.value).toBe('3');expect(field.getAttribute('aria-invalid')).toBe('false');
+  expect(cache.size).toBe(0);expect(validity).toHaveBeenLastCalledWith(true,'sheet:node:Время');expect(commit).not.toHaveBeenCalled();
+ });
+ it('keeps newer input dirty when a pending save finishes after Escape',async()=>{
+  let finish!:()=>void;const pending=new Promise<void>(resolve=>{finish=resolve;});
+  const cache=new Map<string,SharedNumericDraft>(), validity=vi.fn();
+  render(<NumericDraftContext.Provider value={{scope:'sheet:node',cache}}><NumericField label="Время" value={3} onCommit={()=>pending} onValidity={validity}/></NumericDraftContext.Provider>);
+  const field=screen.getByLabelText('Время') as HTMLInputElement;
+  fireEvent.change(field,{target:{value:'7'}});fireEvent.blur(field);fireEvent.keyDown(field,{key:'Escape'});
+  expect(field.value).toBe('3');expect(cache.size).toBe(0);
+  fireEvent.change(field,{target:{value:'7'}});await act(async()=>{finish();await pending;});
+  expect(cache.get('sheet:node:Время')).toMatchObject({text:'7',dirty:true});
+  expect(validity).toHaveBeenLastCalledWith(false,'sheet:node:Время');
+ });
  it('restores a scoped draft after remount and keeps its stable gate invalid',()=>{
   const cache=new Map<string,SharedNumericDraft>(), validity=vi.fn();
   const component=()=> <NumericDraftContext.Provider value={{scope:'sheet:node',cache}}><NumericField label="Время" value={3} onCommit={vi.fn()} onValidity={validity}/></NumericDraftContext.Provider>;
