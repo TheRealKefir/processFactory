@@ -102,7 +102,7 @@ describe('application endpoint transport', () => {
     const run = await client.createRun('p', sheet, analysis, 7);
     expect(saved).toMatchObject({ sheet_key: 'sheet_1', project_version: 7, schema_version: 2,
       valid_output: 1.5, raw_output: 3, nzp_qty: 0.25, vpp_min: 64 / 60,
-      input_hash: analysis.calculationMetadata.inputHash, input_snapshot: sheet, summary: analysis });
+      input_hash: analysis.calculationMetadata.inputHash, input_snapshot: sheet, summary: { ...analysis, simulation: { ...analysis.simulation, edgeBufferHistory: { timelineVersion: 1, source: 'simulation', status: 'not_recorded', final: analysis.simulation!.edgeBufferHistory!.final } } } });
     expect(numberFromWire(run.valid_output)).toBe(1.5);
     expect(numberFromWire(run.nzp_qty)).toBe(0.25);
     expect((await client.getRun('p', 'run')).input_snapshot).toEqual(sheet);

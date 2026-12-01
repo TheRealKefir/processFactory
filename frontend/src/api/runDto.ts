@@ -1,4 +1,4 @@
-import type { ProcessSheet, SheetAnalysisResult } from '../types/domain';
+import { CURRENT_ENGINE_VERSION, CURRENT_SCHEMA_VERSION, type ProcessSheet, type SheetAnalysisResult } from '../types/domain';
 import { computeInputHash } from '../engine/hash';
 import type { ShiftRunCreateDto } from './dto';
 
@@ -11,9 +11,22 @@ export class RunValidationError extends TypeError {
   }
 }
 
+/** Persist the exact final state without copying the potentially large live timeline. */
+export function compactAnalysisSnapshot(analysis: SheetAnalysisResult): SheetAnalysisResult {
+  const simulation = analysis.simulation;
+  const history = simulation?.edgeBufferHistory;
+  if (!simulation || !history) return structuredClone(analysis);
+  return structuredClone({ ...analysis, simulation: { ...simulation,
+    edgeBufferHistory: { timelineVersion: history.timelineVersion, source: history.source,
+      status: 'not_recorded', final: history.final } } });
+}
+
 /** Snapshot values stay exact: display rounding is not part of persistence. */
 export function runToDto(sheet: ProcessSheet, analysis: SheetAnalysisResult, projectVersion: number): ShiftRunCreateDto {
-  if (analysis.calculationMetadata.inputHash !== computeInputHash(sheet)) {
+  if (analysis.calculationMetadata.engineVersion !== CURRENT_ENGINE_VERSION
+    || analysis.calculationMetadata.schemaVersion !== CURRENT_SCHEMA_VERSION
+    || sheet.schemaVersion !== CURRENT_SCHEMA_VERSION
+    || analysis.calculationMetadata.inputHash !== computeInputHash(sheet)) {
     throw new RunValidationError('RUN_ANALYSIS_STALE', 'Лист изменился после расчёта. Повторите расчёт перед сохранением прогона.');
   }
   if (analysis.isValid !== true || analysis.errors.length > 0 || analysis.outputStatus !== 'OK' || !analysis.simulation) {
@@ -32,7 +45,7 @@ export function runToDto(sheet: ProcessSheet, analysis: SheetAnalysisResult, pro
     nzp_qty: analysis.nzp.totalQtyWithoutFasteners, nzp_rub: analysis.nzp.totalRubWithoutFasteners,
     total_cost_rub: analysis.finance.totalPeriodCostRub, revenue_rub: analysis.finance.revenueRub,
     profit_rub: analysis.finance.profitRub, unit_cost_rub: analysis.finance.unitCostRub,
-    division_by_zero: analysis.finance.divisionByZero, marks: structuredClone(analysis.marks), summary: structuredClone(analysis),
+    division_by_zero: analysis.finance.divisionByZero, marks: structuredClone(analysis.marks), summary: compactAnalysisSnapshot(analysis),
   };
 }
 

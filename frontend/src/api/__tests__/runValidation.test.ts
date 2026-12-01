@@ -3,6 +3,7 @@ import { ApiClient } from '../client';
 import { numberFromWire } from '../dto';
 import { createEmptySheet } from '../../data/defaultConfigs';
 import { analyzeSheet } from '../../engine';
+import { computeInputHash } from '../../engine/hash';
 import type { ProcessSheet, SheetAnalysisResult } from '../../types/domain';
 
 function suppliedSheet(supply = 3): ProcessSheet {
@@ -72,6 +73,20 @@ describe('run upload validation boundary', () => {
   it('reports stale inputs as a typed validation error before transport', async () => {
     const sheet = suppliedSheet(), analysis = analyzeSheet(sheet);
     sheet.shiftConfig.targetOutput += 1;
+    const { client, bodies } = transport();
+    await expect(client.createRun('project', sheet, analysis, 1)).rejects.toMatchObject({
+      name: 'RunValidationError', kind: 'validation', code: 'RUN_ANALYSIS_STALE',
+    });
+    expect(bodies).toEqual([]);
+  });
+
+  it.each(['engine', 'analysis schema', 'sheet schema', 'matched legacy schema'] as const)('rejects a stale %s version even with the current hash before transport', async version => {
+    const sheet = suppliedSheet(), analysis = analyzeSheet(sheet);
+    if (version === 'engine') analysis.calculationMetadata.engineVersion = '2.0.0-provisional';
+    if (version === 'analysis schema') analysis.calculationMetadata.schemaVersion = 1;
+    if (version === 'sheet schema') sheet.schemaVersion = 1;
+    if (version === 'matched legacy schema') { sheet.schemaVersion = 1; analysis.calculationMetadata.schemaVersion = 1; }
+    analysis.calculationMetadata.inputHash = computeInputHash(sheet);
     const { client, bodies } = transport();
     await expect(client.createRun('project', sheet, analysis, 1)).rejects.toMatchObject({
       name: 'RunValidationError', kind: 'validation', code: 'RUN_ANALYSIS_STALE',
