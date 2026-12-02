@@ -1,0 +1,116 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { analyzeSheet } from '../../engine';
+import type { MetricsDraftCache, MetricsTab, MetricsViewProps } from './types';
+import { financialAvailable, num, visibleOutput } from './model';
+import { DraftContext, DraftScopeContext, LossDraftContext, Provisional } from './primitives';
+import { metricsReloadSafe } from './reloadSafety';
+import { SummaryTab } from './SummaryTab';
+import { ShiftTab } from './ShiftTab';
+import { LossesPanel } from './LossesPanel';
+import { OptimizerPanel } from './OptimizerPanel';
+import { AcceptancePanel } from './AcceptancePanel';
+import './metrics.css';
+
+const TABS: { id: MetricsTab; title: string }[] = [
+  { id: 'summary', title: 'Инфостенд' }, { id: 'shift', title: 'Производственный анализ и НЗП' }, { id: 'losses', title: 'Потери и 8D' },
+];
+export function MetricsView(props: MetricsViewProps) {
+  const [localTab, setLocalTab] = useState<MetricsTab>('summary');
+  const tab = props.activeTab ?? localTab;
+  const [localSlice, setLocalSlice] = useState('');
+  const slice = props.activeSlice ?? localSlice;
+  const [zeroPreview, setZeroPreview] = useState(false);
+  const [overlay, setOverlay] = useState<'optimizer' | 'acceptance' | null>(null);
+  const [status, setStatus] = useState('');
+  const localDraftCache = useRef<MetricsDraftCache>({ numeric: new Map(), losses: new Map(), pending: new Map(), lossViews: new Map() });
+  const cache = props.draftCache ?? localDraftCache.current;
+  const draftCache = cache.numeric;
+  const lossDraftCache = cache.losses;
+  const pending = cache.pending ??= new Map();
+  cache.lossViews ??= new Map();
+  const scope = `${props.project.id}:${props.sheet.id}`;
+  const reloadScope = `metrics:${scope}`;
+  const reportReloadSafety = useCallback(() => {
+    props.onReloadSafetyChange?.(reloadScope, metricsReloadSafe(cache, props.project.id, props.sheet.id));
+  }, [cache, props.project.id, props.sheet.id, props.onReloadSafetyChange, reloadScope]);
+  const trackSave = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
+    pending.set(reloadScope, (pending.get(reloadScope) ?? 0) + 1);
+    props.onReloadSafetyChange?.(reloadScope, false);
+    try { return await action(); }
+    finally {
+      const remaining = (pending.get(reloadScope) ?? 1) - 1;
+      if (remaining) pending.set(reloadScope, remaining); else pending.delete(reloadScope);
+      reportReloadSafety();
+    }
+  }, [pending, reloadScope, props.onReloadSafetyChange, reportReloadSafety]);
+  const cachedInvalid = () => new Set([...draftCache]
+    .filter(([id, draft]) => id.startsWith(`${scope}:`) && draft.dirty).map(([id]) => id));
+  const [draftState, setDraftState] = useState(() => ({ cache: draftCache, scope, invalid: cachedInvalid(), cacheGeneration: 0 }));
+  let invalid = draftState.invalid;
+  let cacheGeneration = draftState.cacheGeneration;
+  // Change the rendered scope synchronously: an effect would expose the previous
+  // sheet for one render, and retaining its state would resurrect it after ABA.
+  if (draftState.cache !== draftCache || draftState.scope !== scope) {
+    invalid = cachedInvalid();
+    if (draftState.cache !== draftCache) cacheGeneration += 1;
+    setDraftState({ cache: draftCache, scope, invalid, cacheGeneration });
+  }
+  const [localBaseline, setLocalBaseline] = useState(props.project.compareBaselineSheetId);
+  const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const reportDraft = useCallback((id: string, bad: boolean) => setDraftState(current => {
+    // A save may acknowledge an unmounted field from another sheet or owner.
+    // Its cache is still reconciled by NumberField; only the active UI is scoped.
+    if (current.cache !== draftCache || current.scope !== scope || !id.startsWith(`${scope}:`)) return current;
+    if (current.invalid.has(id) === bad) return current;
+    const next = new Set(current.invalid); if (bad) next.add(id); else next.delete(id);
+    return { ...current, invalid: next };
+  }), [draftCache, scope]);
+  const stale = invalid.size > 0;
+  useEffect(() => { props.onDraftValidityChange?.(!stale); }, [stale, scope, draftCache, props.onDraftValidityChange]);
+  useEffect(reportReloadSafety, [invalid, reportReloadSafety]);
+  useEffect(() => { setLocalSlice(''); setZeroPreview(false); setOverlay(null); }, [scope, draftCache]);
+  const analysis = useMemo(() => props.readOnly && zeroPreview
+    ? analyzeSheet({ ...props.sheet, testDivZeroMode: true }) : props.analysis, [props.readOnly, zeroPreview, props.sheet, props.analysis]);
+  const viewProps = { ...props, analysis, draftCache: cache,
+    onEdit: (update: Parameters<MetricsViewProps['onEdit']>[0]) => trackSave(() => props.onEdit(update)),
+    onSaveLoss: (loss: Parameters<MetricsViewProps['onSaveLoss']>[0]) => trackSave(() => props.onSaveLoss(loss)),
+    onDeleteLoss: (id: string) => trackSave(() => props.onDeleteLoss(id)),
+    onAddSheet: (sheet: Parameters<MetricsViewProps['onAddSheet']>[0]) => trackSave(() => props.onAddSheet(sheet)),
+    project: props.readOnly ? { ...props.project, compareBaselineSheetId: localBaseline } : props.project,
+    onSetBaseline: props.readOnly ? async (id: string) => { setLocalBaseline(id); } : (id: string) => trackSave(() => props.onSetBaseline(id)) };
+  const output = visibleOutput(props.sheet, analysis, stale);
+  const changeTab = (next: MetricsTab) => { setLocalTab(next); props.onTabChange?.(next); };
+  const changeSlice = (next: string) => { setLocalSlice(next); props.onSliceChange?.(next); };
+  const toggleZero = () => {
+    if (props.readOnly) setZeroPreview(value => !value);
+    else void props.onEdit(sheet => { sheet.testDivZeroMode = !sheet.testDivZeroMode; });
+  };
+  return <DraftContext.Provider value={reportDraft}><section className="mx-view" aria-label="Метрики и Инфостенд">
+    <header className="mx-header"><button type="button" onClick={props.onBack}>← К схеме</button><h1 tabIndex={-1}>Метрики и Инфостенд</h1>
+      <label>Активный лист<select value={props.sheet.id} onChange={event => props.onSheetChange(event.target.value)}>{props.project.sheets.map(sheet => <option key={sheet.id} value={sheet.id}>{sheet.name}</option>)}</select></label>
+      <label>Срез<select value={slice} onChange={event => changeSlice(event.target.value)}><option value="">Весь процесс</option>{analysis.stationMetrics.map(station => <option key={station.stationId} value={station.stationId}>{station.title}</option>)}</select></label>
+      <div className="mx-toolbar"><button type="button" aria-pressed={props.readOnly ? zeroPreview : props.sheet.testDivZeroMode} onClick={toggleZero}>Тест: 0 изделий (div/0)</button><button type="button" onClick={() => setOverlay('optimizer')}>Предложить оптимизацию</button><button type="button" className="primary" onClick={() => setOverlay('acceptance')}>Запустить прогон приёмки</button></div>
+    </header>
+    <div className="mx-calculation-state"><label><input type="checkbox" checked={props.sheet.shiftConfig.timeUnitConfirmed} disabled={props.readOnly} onChange={event => { const checked = event.currentTarget.checked; void props.onEdit(sheet => { sheet.shiftConfig.timeUnitConfirmed = checked; }); }} /> Подтверждаю: время в секундах (такт {num(props.sheet.shiftConfig.taktSec)} с)</label><Provisional />{props.readOnly && <span>Только просмотр и приёмка</span>}</div>
+    <p className="mx-live-status" role="status" aria-live="polite">{status}</p>
+    {stale && <p className="mx-alert" role="status">Есть незавершённый числовой ввод. Зависимые показатели неактуальны; завершите поле или нажмите Escape для возврата значения.</p>}
+    {!stale && output === 0 && financialAvailable(analysis) && analysis.finance.divisionByZero && <p className="mx-alert mx-danger" role="alert">Нулевой выпуск: себестоимость единицы не рассчитана (div/0).</p>}
+    {!stale && output === null && <p className="mx-alert">Выпуск не задан или расчёт недоступен. Неизвестное значение не заменяется нулём.</p>}
+    {!!analysis.errors.length && <details className="mx-diagnostics"><summary>Ошибки расчёта: {analysis.errors.length}</summary><ul>{analysis.errors.map((item, index) => <li key={`${item.code}-${index}`}><button type="button" onClick={() => { if (item.entityIds[0]) props.onFocus(item.entityIds[0]); else changeTab(item.fieldPath.startsWith('manualMarks') || item.fieldPath.startsWith('nzpItems') ? 'shift' : 'summary'); }}>{item.messageRu}</button></li>)}</ul></details>}
+    <div className="mx-tabs" role="tablist" aria-label="Разделы Инфостенда">{TABS.map((item, index) => <button type="button" id={`mx-tab-${item.id}`} key={item.id} ref={element => { tabButtons.current[index] = element; }}
+      role="tab" aria-selected={tab === item.id} aria-controls={`mx-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} onClick={() => changeTab(item.id)} onKeyDown={event => {
+        let next = index;
+        if (event.key === 'ArrowRight') next = (index + 1) % TABS.length;
+        else if (event.key === 'ArrowLeft') next = (index + TABS.length - 1) % TABS.length;
+        else if (event.key === 'Home') next = 0; else if (event.key === 'End') next = TABS.length - 1; else return;
+        event.preventDefault(); changeTab(TABS[next]!.id); tabButtons.current[next]?.focus();
+      }}>{item.title}</button>)}</div>
+    <DraftScopeContext.Provider value={{ scope: `${props.project.id}:${props.sheet.id}`, cache: draftCache, onDraftStateChange: reportReloadSafety }}><LossDraftContext.Provider value={lossDraftCache}><div className="mx-panels" key={`${cacheGeneration}:${scope}`}>
+      <div id="mx-panel-summary" role="tabpanel" aria-labelledby="mx-tab-summary" hidden={tab !== 'summary'}><SummaryTab {...viewProps} stale={stale} slice={slice} onShift={() => changeTab('shift')} /></div>
+      <div id="mx-panel-shift" role="tabpanel" aria-labelledby="mx-tab-shift" hidden={tab !== 'shift'}><ShiftTab {...viewProps} stale={stale} /></div>
+      <div id="mx-panel-losses" role="tabpanel" aria-labelledby="mx-tab-losses" hidden={tab !== 'losses'}><LossesPanel {...viewProps} onDraftStateChange={reportReloadSafety} onOptimize={() => setOverlay('optimizer')} onStatus={setStatus} /></div>
+    </div></LossDraftContext.Provider></DraftScopeContext.Provider>
+    {overlay === 'optimizer' && <OptimizerPanel {...viewProps} onClose={() => setOverlay(null)} onStatus={setStatus} />}
+    {overlay === 'acceptance' && <AcceptancePanel {...viewProps} stale={stale} onClose={() => setOverlay(null)} onStatus={setStatus} />}
+  </section></DraftContext.Provider>;
+}
