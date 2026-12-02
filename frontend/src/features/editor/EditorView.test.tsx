@@ -31,11 +31,67 @@ function renderEditor(options: { onLoss?: () => void } = {}) {
   const sheet = createEmptySheet('sheet'), selected = sheet.nodes[1]!.id;
   const props = { numericDraftCache: new Map(), numericDraftScope: 'editor', sheet, availableSheets: [sheet],
     onLevel: vi.fn(), analysis: analyzeSheet(sheet), readOnly: false, vsm: false, selected, selectedIds: [selected],
-    onSelect: vi.fn(), onCopy: vi.fn(), onPaste: vi.fn(), canPaste: false, onSheetChange: vi.fn(), onEdit: async () => {},
+    onSelect: vi.fn(), onCopy: vi.fn(), onPaste: vi.fn(), canPaste: false, onSheetChange: vi.fn(), onEdit: vi.fn(async () => {}),
     onUndo: vi.fn(), onRedo: vi.fn(), onLoss: options.onLoss ?? vi.fn(), onMetrics: vi.fn(), onDraft: vi.fn(),
     viewport: { x: 0, y: 0, scale: 1 }, onViewport: vi.fn() };
   return { ...render(<EditorView {...props} />), props };
 }
+
+it('offers a closed read-only buffer viewer in the central column without changing the model or viewport', () => {
+  const view = renderEditor();
+  view.props.sheet.nodes[0]!.stockQty = 2;
+  view.rerender(<EditorView {...view.props} analysis={analyzeSheet(view.props.sheet)} readOnly />);
+  const summary = screen.getByText('Очереди DES'), details = summary.closest('details')!;
+  expect(details.open).toBe(false);
+  details.open = true; fireEvent(details, new Event('toggle'));
+  expect(screen.getByLabelText('Время модели, с')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'В конец' }));
+  expect(view.container.querySelector('.editor-canvas-column > details')).toBe(details);
+  expect(view.container.querySelector('.canvas-drop details')).toBeNull();
+  expect(view.props.onViewport).not.toHaveBeenCalled();
+  expect(view.props.onSelect).not.toHaveBeenCalled();
+  expect(view.props.onUndo).not.toHaveBeenCalled();
+  expect(view.props.onRedo).not.toHaveBeenCalled();
+  expect(view.props.onEdit).not.toHaveBeenCalled();
+});
+
+it('preserves playback across detail/map/viewport changes without assigning queues to child steps', () => {
+  const view = renderEditor(), sheet = structuredClone(view.props.sheet), operation = sheet.nodes[1]!;
+  sheet.nodes[0]!.stockQty = 2;
+  sheet.groups = [{ id: operation.id, code: 'РМ 1', title: 'Сборка', kind: 'assembly', x: operation.x, y: operation.y,
+    w: 180, h: 200, staff: 1, executionMode: 'serial', tableCostRub: 0, equipmentCostRub: 0, areaSqm: 0, locked: false, collapsed: false }];
+  sheet.nodes = sheet.nodes.filter(node => node.id !== operation.id);
+  sheet.nodes.push({ ...operation, id: 'child-step', kind: 'step', stationGroupId: operation.id, stepNo: 1, dependsOnStepIds: [] });
+  const analysis = analyzeSheet(sheet); expect(analysis.simulation).not.toBeNull();
+  const props = { ...view.props, sheet, analysis, readOnly: true };
+  view.rerender(<EditorView {...props} />);
+  const details = screen.getByText('Очереди DES').closest('details')!; details.open = true; fireEvent(details, new Event('toggle'));
+  fireEvent.click(screen.getByRole('button', { name: 'В конец' }));
+  const time = (screen.getByLabelText('Время модели, с') as HTMLInputElement).value;
+  view.rerender(<EditorView {...props} vsm sheet={{ ...sheet, viewLevel: 'steps' }} viewport={{ x: 31, y: 22, scale: .3 }} />);
+  expect((screen.getByLabelText('Время модели, с') as HTMLInputElement).value).toBe(time);
+  const table = screen.getByText(/Таблица очередей ·/).closest('details')!; table.open = true; fireEvent(table, new Event('toggle'));
+  expect(view.container.querySelectorAll('[data-buffer-row]')).toHaveLength(2);
+  expect(view.container.querySelector('[data-buffer-row="child-step"]')).toBeNull();
+  fireEvent.keyDown(screen.getByRole('region', { name: 'Таблица очередей' }), { key: 'z', ctrlKey: true });
+  expect(props.onUndo).not.toHaveBeenCalled(); expect(props.onEdit).not.toHaveBeenCalled(); expect(props.onViewport).not.toHaveBeenCalled();
+});
+
+it('keeps drag/drop coordinates relative to the drawing surface below the open playback controls', () => {
+  const view = renderEditor(), sheet = structuredClone(view.props.sheet); sheet.nodes[0]!.stockQty = 2;
+  const edits: Array<(draft: typeof sheet) => void> = [];
+  view.rerender(<EditorView {...view.props} sheet={sheet} analysis={analyzeSheet(sheet)} viewport={{ x: 10, y: 20, scale: 2 }}
+    onEdit={async update => { edits.push(update); }} />);
+  const details = screen.getByText('Очереди DES').closest('details')!; details.open = true; fireEvent(details, new Event('toggle'));
+  const drop = view.container.querySelector<HTMLElement>('.canvas-drop')!;
+  vi.spyOn(drop, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 300, 900, 600));
+  const event = new Event('drop', { bubbles: true, cancelable: true });
+  Object.assign(event, { clientX: 250, clientY: 450, dataTransfer: { getData: () => 'workstation' } }); fireEvent(drop, event);
+  expect(edits).toHaveLength(1); edits[0]!(sheet);
+  // Surface-relative (70,65) is snapped by the existing model to its 20-unit grid.
+  expect(sheet.nodes.at(-1)).toMatchObject({ x: 80, y: 60 });
+  expect(details.parentElement).toBe(drop.parentElement);
+});
 
 it('uses a native modal for a mobile inspector and closes it through Escape even from a field', () => {
   mobileViewport();

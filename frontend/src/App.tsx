@@ -292,6 +292,7 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
    onSync={sync} onSaveRun={saveRun} initialLossId={initialLoss} activeTab={nav.tab}
    onTabChange={tab=>navigate({tab})} onDraftValidityChange={reportMetricsDraft} onReloadSafetyChange={reportReloadSafety}
   />:<EditorView
+   ownerKey={auth.ownerKey} projectId={project.id} draftStale={!draftValid}
    losses={project.losses} onOpenLoss={id=>{setInitialLoss(id);navigate({view:'metrics',tab:'losses'});}}
    numericDraftCache={numericDraftCache} numericDraftScope={`${project.id}:${sheet.id}:inspector`}
    sheet={readOnly?{...sheet,viewLevel:checkerLevel}:sheet} availableSheets={project.sheets}

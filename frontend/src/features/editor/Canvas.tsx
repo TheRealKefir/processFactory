@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { LossCase8D, ProcessSheet, SheetAnalysisResult } from '../../types/domain';
 import { collectMapProblems, mapObjectTitle } from './mapProblems';
@@ -6,10 +6,14 @@ import {
   KpscLegend, WarehouseGlyph, WipPileGlyph, formatKpscNumber, getEdgeAnnotationLanes, getInitialWip, placeAnnotation,
 } from './kpscSymbols';
 import type { AnnotationBox } from './kpscSymbols';
+import { bufferTimeText, type BufferPlaybackSlice } from './BufferPlayback';
+import { placeBufferAnnotations, screenBoxToSvg, type BufferAnnotationPlacement } from './bufferPlaybackGeometry';
 import './map-problems.css';
 import './kpsc-symbols.css';
 
 interface Props {
+  bufferSlice?: BufferPlaybackSlice | null;
+  onBufferAnnotationCount?: (key: string, count: number) => void;
   onProblemSelect?: (id: string) => void;
   losses?: LossCase8D[];
   sheet: ProcessSheet;
@@ -30,7 +34,7 @@ interface Props {
 
 export function Canvas({
   sheet, viewLevelOverride, analysis, selected, selectedIds, onSelect, onMove, onConnect, readOnly, vsm, grid,
-  connect, viewport, onViewport, losses = [], onProblemSelect,
+  connect, viewport, onViewport, losses = [], onProblemSelect, bufferSlice, onBufferAnnotationCount,
 }: Props) {
   const viewLevel = viewLevelOverride ?? sheet.viewLevel;
   const svg = useRef<SVGSVGElement>(null);
@@ -98,6 +102,53 @@ export function Canvas({
     return { problems, obstacles, edges };
   };
   const { problems, edges } = buildLayout(viewport.scale);
+  type BufferLabel = BufferAnnotationPlacement & { padding: number; textBox: AnnotationBox };
+  const [bufferLayout, setBufferLayout] = useState<{ key: string; labels: BufferLabel[] }>({ key: '', labels: [] });
+  const geometryKey = JSON.stringify([viewport, viewLevel, vsm, preview, problems.map(({ x, y }) => [x, y]), edges.map(({ ax, ay, bx, by }) => [ax, ay, bx, by])]);
+  useLayoutEffect(() => {
+    const element = svg.current;
+    if (!element || !bufferSlice) return;
+    let active = true;
+    const measure = () => {
+      if (!active) return;
+      const bounds = element.getBoundingClientRect();
+      const matrix = element.getScreenCTM?.() ?? { a: 1, b: 0, c: 0, d: 1, e: bounds.left, f: bounds.top };
+      const viewportBox = screenBoxToSvg({ x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height }, matrix)
+        ?? { x: 0, y: 0, width: 0, height: 0 };
+      const textMetrics = new Map<string, { padding: number; textBox: AnnotationBox }>();
+      const texts = new Map([...element.querySelectorAll<SVGTextElement>('[data-buffer-measure]')].map(text => [text.dataset.bufferMeasure, text]));
+      const routes = new Map(edges.map(edge => [edge.edge.id, edge]));
+      const requests = bufferSlice.rows.flatMap(row => {
+        const text = texts.get(row.edgeId);
+        const edge = routes.get(row.edgeId);
+        if (!text?.getBBox || !edge) return [];
+        const measured = text.getBBox(), font = Number.parseFloat(getComputedStyle(text).fontSize) || 12, padding = Math.max(8, font * 2 / 3);
+        const textBox = { x: measured.x, y: measured.y, width: measured.width, height: measured.height };
+        if (!measured.width || !measured.height) return [];
+        textMetrics.set(row.edgeId, { padding, textBox });
+        return [{ edgeId: row.edgeId, width: measured.width + padding * 2, height: measured.height + padding * 2,
+          anchors: [[edge.mx, (edge.ay + edge.by) / 2], [(edge.ax + edge.mx) / 2, edge.ay], [(edge.mx + edge.bx) / 2, edge.by]]
+            .map(([x, y]) => ({ x: viewport.x + x! * viewport.scale, y: viewport.y + y! * viewport.scale })) }];
+      });
+      const obstacles = [...element.querySelectorAll<SVGGraphicsElement>('.diagram-node,.diagram-sticky,.kpsc-annotation,.kpsc-wip'),
+        ...element.parentElement!.querySelectorAll<HTMLElement>('.map-problem-marker,.canvas-controls')].flatMap(item => {
+        const box = item.getBoundingClientRect();
+        const local = screenBoxToSvg({ x: box.left, y: box.top, width: box.width, height: box.height }, matrix);
+        return local && local.width > 0 && local.height > 0 ? [local] : [];
+      });
+      const labels = placeBufferAnnotations(requests, obstacles, viewportBox)
+        .map(label => ({ ...label, ...textMetrics.get(label.edgeId)! }));
+      const next = { key: bufferSlice.key, labels };
+      setBufferLayout(current => JSON.stringify(current) === JSON.stringify(next) ? current : next);
+      onBufferAnnotationCount?.(bufferSlice.key, labels.length);
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    element.querySelectorAll('[data-buffer-measure]').forEach(text => observer?.observe(text));
+    window.addEventListener('resize', measure);
+    return () => { active = false; observer?.disconnect(); window.removeEventListener('resize', measure); };
+  }, [bufferSlice, geometryKey, onBufferAnnotationCount]);
   const fit = () => {
     const rect = svg.current?.getBoundingClientRect();
     let scale = 1;
@@ -184,6 +235,23 @@ export function Canvas({
             {pile && quantity !== undefined ? <><path className="kpsc-edge-leader" d={`M${mx} ${Math.max(ay, by)}V${pile.y}`} /><WipPileGlyph edgeId={edge.id} quantity={quantity} x={pile.x + 4} y={pile.y + pile.height / 2 - 15} scale={viewport.scale} onSelect={onSelect} /></> : null}
           </g>)}
         </g>
+        {bufferSlice && <g className="buffer-annotation-layer" pointerEvents="none">
+          <g className="buffer-annotation-measure" aria-hidden="true">{bufferSlice.rows.map(row => <text key={row.edgeId} data-buffer-measure={row.edgeId}>
+            <tspan x="0" dy="0">Перед: {row.receivedQty}</tspan><tspan x="0" dy="1.5em">Готово: {row.readyQty}</tspan><tspan x="0" dy="1.5em">В пути: {row.inTransitQty}</tspan>
+          </text>)}</g>
+          {bufferLayout.key === bufferSlice.key && bufferLayout.labels.map(label => {
+            const row = bufferSlice.rows.find(row => row.edgeId === label.edgeId)!;
+            const [start, end] = label.leader;
+            return <g key={row.edgeId} className="buffer-annotation" data-buffer-edge-id={row.edgeId} role="img"
+              aria-label={`Очереди на переходе ${row.label}, время ${bufferTimeText(bufferSlice.timeSec)} с. Перед операцией ${row.receivedQty}, готово к отправке ${row.readyQty}, в пути ${row.inTransitQty}. Модельный прогноз`}>
+              <path d={`M${start.x} ${start.y}L${end.x} ${end.y}`} />
+              <rect x={label.x} y={label.y} width={label.width} height={label.height} rx="3" />
+              <text transform={`translate(${label.x + label.padding - label.textBox.x},${label.y + label.padding - label.textBox.y})`}>
+                <tspan x="0" dy="0">Перед: {row.receivedQty}</tspan><tspan x="0" dy="1.5em">Готово: {row.readyQty}</tspan><tspan x="0" dy="1.5em">В пути: {row.inTransitQty}</tspan>
+              </text>
+            </g>;
+          })}
+        </g>}
       </svg>
       {problems.map(({ id, items, x, y }) => {
         const title = mapObjectTitle(sheet, id), count = items.length;

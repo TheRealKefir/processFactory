@@ -18,6 +18,66 @@ function renderKpsc(sheet: ProcessSheet, options: Partial<React.ComponentProps<t
 }
 
 afterEach(cleanup);
+it.each([.5, 2])('keeps annotation geometry in SVG units when external scale is %s', factor => {
+  const sheet = createEmptyProject('p', 'guest').sheets[0]!;
+  sheet.nodes.forEach((node, index) => { node.x = [40, 650, 1100][index]!; node.y = 250; });
+  let zoom = 1;
+  const originalBox = Object.getOwnPropertyDescriptor(SVGElement.prototype, 'getBBox');
+  const originalMatrix = Object.getOwnPropertyDescriptor(SVGElement.prototype, 'getScreenCTM');
+  Object.defineProperty(SVGElement.prototype, 'getBBox', { configurable: true, value() { return { x: 0, y: -10, width: 120, height: 48 }; } });
+  Object.defineProperty(SVGElement.prototype, 'getScreenCTM', { configurable: true, value() { return { a: zoom, b: 0, c: 0, d: zoom, e: 120, f: 80 }; } });
+  const rectangle = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const node = sheet.nodes.find(node => node.id === this.getAttribute('data-entity-id'));
+    const values = this.matches('svg.process-canvas') ? [0, 0, 1600, 900] : node ? [node.x, node.y, 180, 80] : [0, 0, 0, 0];
+    return new DOMRect(120 + values[0]! * zoom, 80 + values[1]! * zoom, values[2]! * zoom, values[3]! * zoom);
+  });
+  try {
+    const slice = { key: 'normal', timeSec: 0, finalOnly: false, rows: sheet.edges.map(edge => ({ edgeId: edge.id, label: edge.id, readyQty: 3, inTransitQty: 1, receivedQty: 2 })) };
+    const view = renderKpsc(sheet, { vsm: false, bufferSlice: slice });
+    const placements = () => [...view.container.querySelectorAll('.buffer-annotation')].map(label => ({
+      id: label.getAttribute('data-buffer-edge-id'),
+      rect: ['x', 'y', 'width', 'height'].map(key => label.querySelector('rect')!.getAttribute(key)),
+      leader: label.querySelector('path')!.getAttribute('d'),
+    }));
+    const before = placements(); expect(before).toHaveLength(2);
+    zoom = factor;
+    view.rerender(<Canvas {...view.props} bufferSlice={{ ...slice, key: 'scaled' }} />);
+    expect(placements()).toEqual(before);
+  } finally {
+    rectangle.mockRestore();
+    for (const [name, descriptor] of [['getBBox', originalBox], ['getScreenCTM', originalMatrix]] as const) {
+      if (descriptor) Object.defineProperty(SVGElement.prototype, name, descriptor);
+      else Reflect.deleteProperty(SVGElement.prototype, name);
+    }
+  }
+});
+it.each([false, true])('places each buffer slice on its own edge without intercepting selection in vsm=%s', vsm => {
+  const project = createEmptyProject('p', 'guest'), sheet = project.sheets[0]!;
+  sheet.nodes.forEach((node, index) => { node.x = [40, 650, 1100][index]!; node.y = 250; });
+  const originalBox = Object.getOwnPropertyDescriptor(SVGElement.prototype, 'getBBox');
+  Object.defineProperty(SVGElement.prototype, 'getBBox', { configurable: true, value() { return { x: 0, y: -10, width: 120, height: 48 }; } });
+  const rectangle = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const node = sheet.nodes.find(node => node.id === this.getAttribute('data-entity-id'));
+    const values = this.matches('svg.process-canvas') ? [0, 0, 1600, 900] : node ? [node.x, node.y, 180, 80] : [0, 0, 0, 0];
+    return new DOMRect(...values as [number, number, number, number]);
+  });
+  try {
+    const onBufferAnnotationCount = vi.fn(), before = structuredClone(sheet);
+    const view = renderKpsc(sheet, { vsm, onBufferAnnotationCount, bufferSlice: { key: 'scope:0', timeSec: 0, finalOnly: false, rows: sheet.edges.map((edge, index) => ({ edgeId: edge.id, label: `Переход ${index + 1}`, readyQty: index + 3, inTransitQty: index + 5, receivedQty: index + 7 })) } });
+    const { props } = view;
+    const annotations = screen.getAllByRole('img', { name: /^Очереди на переходе/ });
+    expect(annotations).toHaveLength(2);
+    expect(annotations[0]).toHaveAccessibleName('Очереди на переходе Переход 1, время 0 с. Перед операцией 7, готово к отправке 3, в пути 5. Модельный прогноз');
+    expect(annotations[1]).toHaveAccessibleName('Очереди на переходе Переход 2, время 0 с. Перед операцией 8, готово к отправке 4, в пути 6. Модельный прогноз');
+    expect(annotations[0]).not.toHaveAttribute('tabindex');
+    expect(onBufferAnnotationCount).toHaveBeenLastCalledWith('scope:0', 2);
+    view.rerender(<Canvas {...props} viewport={{ x: -5000, y: -5000, scale: .2 }} />);
+    expect(screen.queryByRole('img', { name: /^Очереди на переходе/ })).toBeNull();
+    expect(onBufferAnnotationCount).toHaveBeenLastCalledWith('scope:0', 0);
+    expect(sheet).toEqual(before);
+    expect(props.onSelect).not.toHaveBeenCalled(); expect(props.onViewport).not.toHaveBeenCalled();
+  } finally { rectangle.mockRestore(); if (originalBox) Object.defineProperty(SVGElement.prototype, 'getBBox', originalBox); else Reflect.deleteProperty(SVGElement.prototype, 'getBBox'); }
+});
 describe('map markers and material flow', () => {
   it.each([false, true])('opens one readable problem counter in map mode vsm=%s at minimum zoom', vsm => {
     const project = createEmptyProject('p', 'guest', 'Поток', '2026-11-28T00:00:00Z'), sheet = project.sheets[0]!;
