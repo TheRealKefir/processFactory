@@ -65,7 +65,15 @@ export async function metrics(page: Page): Promise<void> {
 export async function chooseObject(page: Page, title: string): Promise<void> {
   await expect(page.locator('.editor-layout')).toBeVisible();
   const palette = page.getByRole('complementary', { name: 'Каталог элементов' });
-  if (!(await palette.isVisible())) await page.getByRole('button', { name: 'Каталог', exact: true }).click();
+  const opener = page.getByRole('button', { name: 'Каталог', exact: true });
+  if (await opener.isVisible()) {
+    // CSS responds before matchMedia's React update after a viewport change.
+    // Wait until the palette has adopted mobile dialog semantics before opening it.
+    const drawer = page.locator('dialog[data-editor-drawer="palette"]');
+    await expect(drawer).toHaveAttribute('role', 'dialog');
+    if (!(await drawer.evaluate(element => (element as HTMLDialogElement).open))) await opener.click();
+  }
+  await expect(palette).toBeVisible();
   const list = palette.locator('details');
   if ((await list.getAttribute('open')) === null) await palette.getByText('Список объектов', { exact: true }).click();
   await list.getByRole('button', { name: title, exact: true }).click();
