@@ -1,0 +1,4 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
+export default defineConfig({plugins:[react(),VitePWA({registerType:'prompt',injectRegister:'auto',includeAssets:['icon.svg'],manifest:{name:'Конструктор производства',short_name:'Производство',description:'Схема, КПСЦ, расчёт смены и улучшения',lang:'ru',start_url:'/',display:'standalone',theme_color:'#1853a4',background_color:'#f7f9fc',icons:[{src:'/icon.svg',sizes:'any',type:'image/svg+xml',purpose:'any maskable'}]},workbox:{globPatterns:['**/*.{js,css,html,svg,webmanifest}'],navigateFallback:'/index.html',navigateFallbackDenylist:[/^\/api(?:\/|$)/],maximumFileSizeToCacheInBytes:2097152,cleanupOutdatedCaches:true}})],server:{host:'127.0.0.1',proxy:{'/api':{target:'http://127.0.0.1:8000',changeOrigin:false}}},preview:{host:'127.0.0.1',proxy:{'/api':{target:'http://127.0.0.1:8000',changeOrigin:false}}}});
