@@ -1,6 +1,6 @@
 # ADR-0005: Наблюдаемая история буферов действующей DES (Q0)
 
-- **Статус:** Принято root-оркестратором 29.11.2026; реализация и QA ещё не выполнены
+- **Статус:** Принято root-оркестратором 29.11.2026; core/save реализованы и независимо проверены 01.12.2026; UI/общая приёмка ещё открыты
 - **Дата:** 2026-11-29
 - **Владелец:** Software Architect; принятие технического Q0 — root
 - **Решение ограничено:** публичным результатом наблюдения текущей DES, pure reader и компактным сохранением run
@@ -44,7 +44,7 @@ CUST-10 (`1792.66–1882.51s` [первичного текста](../../мате
 
 | Пакет / владелец | Exact files | Выход и gate |
 |---|---|---|
-| Q0-core / senior engine writer | Modify `frontend/src/types/domain.ts`, `frontend/src/engine/simulationTypes.ts`, `simulationRuntime.ts`, `simulationResults.ts`, `index.ts`; `analysis.ts` только если требуется передача нового поля. Create `frontend/src/engine/bufferHistory.ts`, `bufferHistory.test.ts`, `bufferHistory.integration.test.ts`. Modify `frontend/src/engine/__tests__/defaultConfigs.test.ts`, `__tests__/hash.test.ts`, `__tests__/fixtures/serial_and_branching.fixture.json`, `__tests__/fixtures/bottleneck_and_batch.fixture.json`. | Типы/reader/export, наблюдатель и bump. `hash.ts` не меняется: проекция прежняя. Новый golden hash независимо сверяется стандартным SHA-256, не просто копируется из функции. Старые expected numeric значения fixtures сохраняются. |
+| Q0-core / senior engine writer | Modify `frontend/src/types/domain.ts`, `frontend/src/engine/simulationTypes.ts`, `simulationRuntime.ts`, `simulationResults.ts`, `index.ts`; `analysis.ts` только если требуется передача нового поля. Create `frontend/src/engine/bufferHistory.ts`, `__tests__/bufferHistory.test.ts`, `__tests__/bufferHistory.integration.test.ts`. Modify `frontend/src/engine/__tests__/defaultConfigs.test.ts`, `__tests__/hash.test.ts`, `__tests__/fixtures/serial_and_branching.fixture.json`, `__tests__/fixtures/bottleneck_and_batch.fixture.json`. | Типы/reader/export, наблюдатель и bump. `hash.ts` не меняется: проекция прежняя. Новый golden hash независимо сверяется стандартным SHA-256, не просто копируется из функции. Старые expected numeric значения fixtures сохраняются. |
 | Q0-save / API writer после core | Modify `frontend/src/api/runDto.ts`; `dto.ts`/`responseDecoders.ts` только если нужна явная типизация/проверка нового output. Create `frontend/src/api/__tests__/runBufferHistory.test.ts`. Modify `frontend/src/api/__tests__/runValidation.test.ts` для version-stale. Existing regression target `frontend/src/api/__tests__/applicationEndpoints.test.ts`. | Компактный `not_recorded`+final без мутации; old missing history читается; version guard typed/stale до транспорта; крупная live history не отправляется и не клонируется в persisted summary. Backend изменения не нужны. |
 | Q0-ui / frontend после core + UX/UI | Modify `frontend/src/features/editor/Canvas.tsx`, `Canvas.test.tsx`, `EditorView.tsx`, `EditorView.test.tsx`; `kpscSymbols.tsx`/`kpsc-symbols.css` только после освобождения текущим writer. Create `frontend/src/features/editor/BufferPlayback.tsx`, `BufferPlayback.test.tsx`. | Read-only модельный playback; unavailable/legacy корректны; hash/смена листа сбрасывают срез. Ввод/undo/manual marks/project не меняются от времени. Desktop/mobile visual audit, QA, независимый review. |
 
@@ -55,7 +55,7 @@ Root делает тематические коммиты **после** про�
 Из `frontend`, после реализации:
 
 ```text
-npm test -- src/engine/bufferHistory.test.ts src/engine/bufferHistory.integration.test.ts --maxWorkers=1
+npm test -- src/engine/__tests__/bufferHistory.test.ts src/engine/__tests__/bufferHistory.integration.test.ts --maxWorkers=1
 npm test -- src/engine --maxWorkers=1
 npm test -- src/api/__tests__/runBufferHistory.test.ts src/api/__tests__/runValidation.test.ts src/api/__tests__/applicationEndpoints.test.ts --maxWorkers=1
 npm run typecheck
@@ -63,4 +63,4 @@ npm run typecheck
 
 Обязательные сценарии: zero supply; partial/full batch; finite capacity/blocked station; AND/fork; несколько warehouse; shared logist; initial WIP обычного/output ребра; transport=0; совпадающие события; t=0/horizon; horizon пересекает транспорт; перестановка serialized arrays; final/remaining equality; 200 000/200 001 changes; освобождение prefix; reader без мутации; missing/not_recorded/limit history; старый engine/hash snapshot читается неизменным; новый run version mismatch отсекается до сети; encoded payload compact <2 МБ для полной тестовой входной фикстуры с большой live history. Наблюдатель не меняет trace scheduling и прежние numeric результаты. Backend guard по-прежнему может отказать документу, который сам по себе больше лимита; Q0 не обещает вместить любой допустимый локально граф в server payload.
 
-Это утверждённый контракт следующего этапа, а не отчёт о прохождении перечисленных тестов. Техническая наблюдаемость действующей модели не подтверждает производственные ориентиры ФП, расписание подачи или полную BOM.
+Это утверждённый контракт; актуальные результаты core/save и незакрытые UI gates перечислены в [PROGRESS](../PROGRESS.md). Одобрение core/save не является приёмкой всего приложения. Техническая наблюдаемость действующей модели не подтверждает производственные ориентиры ФП, расписание подачи или полную BOM.
