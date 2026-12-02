@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Preserve `schemaVersion = 2`, `engineVersion = '2.0.0-provisional'` and frozen domain/API contracts. Proposed changes go to the architect/orchestrator before implementation.
+- Preserve accepted versioned domain/API contracts. ADR-0005 explicitly advanced the Q0 engine to `2.1.0-provisional` with `schemaVersion = 2`; the earlier `2.0.0-provisional` baseline remains historical. ADR-0006 is a proposal only: no schema3 write until its prerequisite VERSION gate and separate technical acceptance. Other proposed contract changes go to the architect/orchestrator before implementation.
 - Engine: no React, DOM, Node ambient types, network, storage, randomness or current time; preserve `lib: ["ES2023"]`, `types: []`.
 - No branching on project/sheet/template IDs or names; no hardcoded outputs; no `duration / staff` mutation. CP is a lower bound, not simulated VPP.
 - DES requires explicit finite integer `warehouse.stockQty` (or low-level `sourceUnitsById`); target/takt never creates material. Unsupported models remain diagnosed and `PROVISIONAL`.
