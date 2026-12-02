@@ -44,6 +44,16 @@ class ShiftRunCreateRequest(DocumentModel):
         if not isinstance(value, dict):
             guard_json(value)
             return value
+        # Responses inherit this validator; historical metadata must stay readable unchanged.
+        if cls is ShiftRunCreateRequest:
+            version = value.get("schema_version")
+            if not isinstance(version, (int, float)) or version != 2:
+                raise ValueError("Для нового прогона поддерживается только schema_version=2.")
+            snapshot = value.get("input_snapshot")
+            if isinstance(snapshot, dict) and version != snapshot.get("schemaVersion"):
+                raise ValueError(
+                    "schema_version должен совпадать с input_snapshot.schemaVersion."
+                )
         # A declared decimal such as "81234567890" is a quantity, not contact text.
         # Scan all remaining content normally; field validation still checks the original value.
         scanned = dict(value)
