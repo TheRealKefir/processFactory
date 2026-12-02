@@ -26,3 +26,22 @@ Vite:82 modules; PWA12 entries567.41KiB
 ## Оставшаяся приёмка
 
 Следом H1A2 projection с cut/parallel/ref/group/nonconvex/no-mutation tests, затем H1A3 atomic command plans. Durable generation/revision/permissions, migration/OCC/undo, v3/historical snapshots и UX→UI→независимый UX→frontend→actual screenshots остаются отдельными обязательными этапами. M/B2/Q1 этим не закрыты.
+
+## H1A2: проекция исходных потоков
+
+Дата: 2026-12-03. Scope: новые `projection.ts` и `projection.test.ts`; types/validator и runtime v2 не менялись. Автор — architecture_audit; root отдельно прочитал исходник и тесты, сопоставил локальное правило зависимостей с `engine/validator.ts` и проверил результат.
+
+**Вердикт root: H1A2 принят.** На каждом уровне сохраняются оригинальные edge IDs и полная классификация edges; per-edge ports не объединяют параллельные потоки. Child/current-boundary endpoints различаются, nonconvex quotient cycle не объявляется production cycle. Ref — navigation только после проверки endpoints. Group показывает собственные steps/dependencies и unbound material ports, без линии к выдуманному действию. Invalid H даёт диагностированный flat recovery, unknown/malformed focus — диагностированный root fallback; физический документ не исправляется.
+
+Root выявил исключение при non-array `dependsOnStepIds` и нестроковые IDs в диагностике mixed array. `migrateSheet` сохраняет содержимое nodes без такого shape guard, поэтому это достижимый malformed-data случай для будущего readonly view. Единственный writer добавил сначала регрессии: **6 FAIL / 2 PASS / 25 skipped**, затем guard. Ошибка explicit dependencies не превращается в implicit predecessor; хорошие локальные зависимости mixed array сохраняются, null/undefined повторяют engine `??`, explicit[] остаётся отдельным случаем. Frozen input и original production arrays не меняются.
+
+Root после финальной правки, session20947:
+
+```text
+npm test -- src/hierarchy/validation.test.ts src/hierarchy/projection.test.ts --maxWorkers=1
+2 files passed; 112/112 tests passed; exit0 (79 validation +33 projection)
+npm run typecheck
+TypeScript app/engine/e2e: PASS; exit0
+```
+
+Это целевая проверка нового чистого слоя; последний полный frontend1055 относится к состоянию до добавления33 projection tests. Browser/Q0 результаты не выданы за H acceptance. Дальше — H1A3 commands с exact cascade confirmation, затем совместная версия/persistence/UI-приёмка по ADR.
