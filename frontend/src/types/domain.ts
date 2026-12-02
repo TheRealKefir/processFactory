@@ -4,6 +4,8 @@
  * Модуль полностью изолирован от React, DOM, сети и Web Storage.
  */
 
+import { assertSupportedDocumentVersions } from './documentVersion';
+
 export const CURRENT_SCHEMA_VERSION = 2 as const;
 export const CURRENT_ENGINE_VERSION = '2.1.0-provisional' as const;
 
@@ -818,6 +820,7 @@ function migrateSheet(
  * Не использует `Date.now()` или `Math.random()`.
  */
 export function migrateProjectDocument(raw: unknown): DocumentMigrationResult {
+  assertSupportedDocumentVersions(raw);
   if (!isPlainRecord(raw)) {
     throw new Error('Некорректный формат документа проекта: ожидался JSON-объект.');
   }
