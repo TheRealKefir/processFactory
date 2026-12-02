@@ -40,3 +40,25 @@ git diff --check -- frontend/src/features/editor/Canvas.tsx frontend/src/feature
 Фактический результат: exit 0, замечаний whitespace нет.
 
 Production/test files в ходе review не изменялись. Full suite, typecheck, build, browser, restart и commit в этой проверке не запускались; чужие результаты не выдаются за независимый запуск reviewer.
+
+## 2026-12-03 — независимый review incremental CTM-исправления
+
+**Вердикт: APPROVED для проверенного CTM scope.** Проверку выполнил повторно назначенный reviewer после достижения лимита прежней сессии; прежний frontend verdict сам по себе не считался проверкой CTM. Подтверждённых Blocker, Major или Minor в указанном incremental scope не обнаружено.
+
+Прочитаны фактические `Canvas.tsx`, `Canvas.test.tsx`, `bufferPlaybackGeometry.ts`, `bufferPlaybackGeometry.test.ts`, доступный diff и контекст размещения слоя подписей в root SVG. Production/test files не изменялись; добавлен только этот раздел отчёта.
+
+- Формула inverse CTM соответствует двумерной affine-матрице: вычитает translation и применяет inverse линейной части через determinant. Все четыре угла client bbox участвуют в min/max; проверка shear в тесте не ограничивается двумя диагональными углами. Внешние scale 0.5/2 и translation удаляются до сопоставления measured text, viewport, obstacles и root-SVG anchors.
+- Canvas использует одну root `getScreenCTM()` для viewport и всех client-bbox препятствий. Anchors уже включают существующий canvas translate/scale, а слой подписей находится вне этого преобразованного graph group. Поэтому внутренний canvas zoom не применяется к подписям повторно и не смешивается с внешним CSS/client scale.
+- Неконечные входные измерения/матрица, отрицательный размер и нулевой determinant возвращают null. Непригодный viewport превращается в нулевую область размещения: подписи не получают ложных допустимых позиций, K становится 0; модельные очереди/таблица не переписываются. При отсутствии CTM сохранён translation-only fallback, без изменения физического графа.
+- Регрессия Canvas начинает с двух реально размещённых подписей и сравнивает их bbox и leader после внешнего scale 0.5/2; проверка не проходит за счёт двух пустых результатов. Вспомогательные DOM mocks восстанавливаются в finally. Размещение/измерение не меняют sheet, selection, viewport или данные DES.
+- Нового persistence/API/исполнения модели нет; вычислительная добавка — фиксированное преобразование четырёх углов каждого bbox. Остальной алгоритм размещения и возможность убрать непоместившуюся подпись в пользу полной таблицы сохранены.
+
+Независимо выполнено из `frontend`:
+
+```text
+npm test -- src/features/editor/BufferPlayback.test.tsx src/features/editor/bufferPlaybackGeometry.test.ts src/features/editor/Canvas.test.tsx src/features/editor/EditorView.test.tsx --maxWorkers=1
+```
+
+Фактический результат: **4 test files passed, 60 tests passed**, exit 0; длительность **3,42 с**. `git diff --check` для изменённых tracked Canvas-файлов — exit 0.
+
+Этот verdict ограничен чтением кода и указанными проверками. Native/CSS zoom, фактическое отсутствие clipping/overlap, browser screenshots и итоговые 11 production browser cases принимает отдельный live/visual gate. Full suite/typecheck/build/browser/restart/commit/spawn здесь не запускались; сообщённые root результаты не выдаются за мои независимые прогоны. H/schema3/backend не входили в scope.
