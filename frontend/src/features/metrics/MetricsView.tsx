@@ -110,7 +110,7 @@ export function MetricsView(props: MetricsViewProps) {
       <div id="mx-panel-shift" role="tabpanel" aria-labelledby="mx-tab-shift" hidden={tab !== 'shift'}><ShiftTab {...viewProps} stale={stale} /></div>
       <div id="mx-panel-losses" role="tabpanel" aria-labelledby="mx-tab-losses" hidden={tab !== 'losses'}><LossesPanel {...viewProps} onDraftStateChange={reportReloadSafety} onOptimize={() => setOverlay('optimizer')} onStatus={setStatus} /></div>
     </div></LossDraftContext.Provider></DraftScopeContext.Provider>
-    {overlay === 'optimizer' && <OptimizerPanel {...viewProps} onClose={() => setOverlay(null)} onStatus={setStatus} />}
+    {overlay === 'optimizer' && <OptimizerPanel {...viewProps} stale={stale} onClose={() => setOverlay(null)} onStatus={setStatus} />}
     {overlay === 'acceptance' && <AcceptancePanel {...viewProps} stale={stale} onClose={() => setOverlay(null)} onStatus={setStatus} />}
   </section></DraftContext.Provider>;
 }
