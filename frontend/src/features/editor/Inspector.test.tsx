@@ -20,6 +20,26 @@ function setup() {
 }
 
 describe('Inspector interactions', () => {
+  it.each([false, true])('retains the current step assignment until a checked move exists (readOnly=%s)', readOnly => {
+    const { props } = setup();
+    const group = (id: string) => ({ id, code: id, title: `Стол ${id}`, kind: 'workstation' as const,
+      x: 0, y: 0, w: 200, h: 120, staff: 1, elapsedCycleSec: 83, cycleTimeSource: 'measured_elapsed' as const,
+      tableCostRub: 0, equipmentCostRub: 0, areaSqm: 0, locked: false });
+    props.sheet.groups = [group('A'), group('B')];
+    Object.assign(props.sheet.nodes[1]!, { kind: 'step', stationGroupId: 'A', stepNo: 1 });
+    props.readOnly = readOnly;
+    props.onEdit = vi.fn(async update => { update(props.sheet); });
+    const before = structuredClone(props.sheet);
+    render(<Inspector {...props} />);
+    const station = screen.getByLabelText<HTMLSelectElement>('Стол');
+    fireEvent.change(station, { target: { value: 'B' } });
+    expect(props.onEdit).not.toHaveBeenCalled();
+    expect(props.sheet).toEqual(before);
+    expect(station.disabled).toBe(true);
+    expect(station.getAttribute('aria-describedby')).toBeTruthy();
+    expect(screen.getByText(/Перенос действия требует проверки зависимостей/)).toBeTruthy();
+  });
+
   it('creates a map problem on an edge without leaving the editor', () => {
     const { props } = setup(); props.selected = props.sheet.edges[0]!.id;
     render(<Inspector {...props} />);
