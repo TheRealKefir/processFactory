@@ -13,6 +13,35 @@ function pendingSave() {
 }
 
 describe('numeric draft persistence', () => {
+  it('clears the scoped cache before reporting a draft cancelled by Escape', () => {
+    const cache = new Map<string, NumericDraft>();
+    const dirtyOnCleanReport: boolean[] = [];
+    const report = (_id: string, invalid: boolean) => { if (!invalid) dirtyOnCleanReport.push(cache.has('sheet:quantity')); };
+    render(<DraftContext.Provider value={report}><DraftScopeContext.Provider value={{ scope: 'sheet', cache }}>
+      <NumberField label="Количество" fieldKey="quantity" value={3} onCommit={vi.fn()} step={1} />
+    </DraftScopeContext.Provider></DraftContext.Provider>);
+    fireEvent.change(screen.getByLabelText('Количество'), { target: { value: '-' } });
+    expect(cache.has('sheet:quantity')).toBe(true);
+    fireEvent.keyDown(screen.getByLabelText('Количество'), { key: 'Escape' });
+    expect(dirtyOnCleanReport).toEqual([false]);
+  });
+
+  it.each(['5', '4'])('does not acknowledge a newer remounted stepped draft %s as the previous step', async newer => {
+    const pending = pendingSave(), cache = new Map<string, NumericDraft>(), report = vi.fn();
+    const component = () => <DraftContext.Provider value={report}><DraftScopeContext.Provider value={{ scope: 'sheet', cache }}>
+      <NumberField label="Количество" value={3} onCommit={() => pending.promise} step={1} />
+    </DraftScopeContext.Provider></DraftContext.Provider>;
+    const view = render(component());
+    fireEvent.click(screen.getByRole('button', { name: 'Увеличить количество' }));
+    expect(cache.get('sheet:Количество')?.text).toBe('4');
+    view.unmount(); render(component());
+    fireEvent.change(screen.getByLabelText('Количество'), { target: { value: '8' } });
+    fireEvent.change(screen.getByLabelText('Количество'), { target: { value: newer } });
+    await act(async () => pending.resolve());
+    expect(cache.get('sheet:Количество')).toMatchObject({ text: newer, dirty: true });
+    expect(report).toHaveBeenLastCalledWith('sheet:Количество', true);
+  });
+
   it('acknowledges a successful save after unmount and notifies reload safety before remount', async () => {
     const pending = pendingSave(), report = vi.fn(), changed = vi.fn();
     const cache = new Map<string, NumericDraft>();

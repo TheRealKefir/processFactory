@@ -9,8 +9,8 @@ export interface LossDraft { draft: LossCase8D; dirty: boolean }
 export interface LossDraftState extends LossDraft { drafts: Record<string, LossDraft> }
 export const DraftScopeContext = createContext<{ scope: string; cache: Map<string, NumericDraft>; onDraftStateChange?(): void } | null>(null);
 export const LossDraftContext = createContext<Map<string, LossDraftState> | null>(null);
-export function NumberField({ label, fieldKey, value, onCommit, min = 0, max = Number.MAX_SAFE_INTEGER, integer = false, disabled = false }: {
-  label: string; fieldKey?: string; value: number | undefined; onCommit(value: number): void | Promise<void>; min?: number; max?: number; integer?: boolean; disabled?: boolean;
+export function NumberField({ label, fieldKey, value, onCommit, min = 0, max = Number.MAX_SAFE_INTEGER, integer = false, disabled = false, step }: {
+  label: string; fieldKey?: string; value: number | undefined; onCommit(value: number): void | Promise<void>; min?: number; max?: number; integer?: boolean; disabled?: boolean; step?: number;
 }) {
   const id = useId();
   const report = useContext(DraftContext);
@@ -21,39 +21,65 @@ export function NumberField({ label, fieldKey, value, onCommit, min = 0, max = N
   const [draft, setDraft] = useState(cached?.text ?? (value === undefined || Number.isNaN(value) ? '' : String(value)));
   const [dirty, setDirty] = useState(cached?.dirty ?? false);
   const [error, setError] = useState(cached?.error ?? '');
+  const draftRef = useRef(draft);
+  const dirtyRef = useRef(dirty);
   const mounted = useRef(true);
   const revision = useRef(cached?.revision ?? Symbol());
   const pendingRevision = useRef<symbol | null>(null);
   useNumericDraftAcknowledgement(scope?.cache, cacheKey, savedRevision => {
-    if (revision.current === savedRevision) { setDirty(false); setError(''); report(reportId, false); }
+    if (revision.current === savedRevision) { dirtyRef.current = false; setDirty(false); setError(''); report(reportId, false); }
   });
-  useEffect(() => { if (!dirty) setDraft(value === undefined || Number.isNaN(value) ? '' : String(value)); }, [value, dirty]);
+  useEffect(() => { if (!dirtyRef.current) { draftRef.current = value === undefined || Number.isNaN(value) ? '' : String(value); setDraft(draftRef.current); } }, [value, dirty]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; if (!scope?.cache.get(cacheKey)?.dirty) report(reportId, false); }; }, [cacheKey, reportId, report, scope?.cache]);
   useEffect(() => { if (dirty) report(reportId, true); }, [dirty, reportId, report]);
   useEffect(() => { if (dirty) scope?.cache.set(cacheKey, { text: draft, dirty, error, revision: revision.current }); else scope?.cache.delete(cacheKey); }, [cacheKey, draft, dirty, error, scope]);
-  const commit = async () => {
-    if (!dirty || pendingRevision.current === revision.current) return;
-    const parsed = parseNumericDraft(draft, min, max, integer);
+  const saveDraft = async (text: string, savingRevision: symbol) => {
+    if (disabled || pendingRevision.current === savingRevision) return;
+    const parsed = parseNumericDraft(text, min, max, integer);
     if (!parsed.ok) { setError(parsed.message); report(reportId, true); return; }
-    const savingRevision = revision.current;
     pendingRevision.current = savingRevision; setError('');
     try {
       await onCommit(parsed.value);
-      const acknowledged = acknowledgeNumericDraft(scope?.cache, cacheKey, { text: draft, revision: savingRevision });
+      const acknowledged = acknowledgeNumericDraft(scope?.cache, cacheKey, { text, revision: savingRevision });
       if (acknowledged) { report(reportId, false); scope?.onDraftStateChange?.(); }
       if (!mounted.current || revision.current !== savingRevision) return;
-      setDirty(false); if (!acknowledged) report(reportId, false);
+      dirtyRef.current = false; setDirty(false); if (!acknowledged) report(reportId, false);
     } catch (caught) {
       if (!mounted.current || revision.current !== savingRevision) return;
       setError(caught instanceof Error ? caught.message : 'Не удалось сохранить значение.'); report(reportId, true);
     } finally { if (pendingRevision.current === savingRevision) pendingRevision.current = null; }
   };
-  return <label className="mx-field" htmlFor={id}><span id={`${id}-label`}>{label}</span><input id={id} aria-labelledby={`${id}-label`} value={draft} inputMode={integer ? 'numeric' : 'decimal'}
+  const commit = () => { if (dirtyRef.current) void saveDraft(draftRef.current, revision.current); };
+  const steppedValue = (delta: number) => {
+    const parsed = parseNumericDraft(draftRef.current, min, max, integer);
+    if (step === undefined || !Number.isFinite(step) || step <= 0 || !parsed.ok) return null;
+    const next = parseNumericDraft(String(parsed.value + delta * step), min, max, integer);
+    return next.ok ? next.value : null;
+  };
+  const adjust = (delta: number) => {
+    const next = steppedValue(delta);
+    if (disabled || next === null) return;
+    const text = String(next), nextRevision = Symbol();
+    revision.current = nextRevision; draftRef.current = text; dirtyRef.current = true;
+    setDraft(text); setDirty(true); setError('');
+    // A step can unmount immediately after persistence; publish its exact revision
+    // before saving so a later acknowledgement cannot resurrect the previous draft.
+    scope?.cache.set(cacheKey, { text, dirty: true, error: '', revision: nextRevision });
+    report(reportId, true);
+    void saveDraft(text, nextRevision);
+  };
+  const field = <label className="mx-field" htmlFor={id}><span id={`${id}-label`}>{label}</span><input id={id} aria-labelledby={`${id}-label`} value={draft} inputMode={integer ? 'numeric' : 'decimal'}
     disabled={disabled} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined}
     onChange={event => { revision.current = Symbol(); setDraft(event.target.value); setDirty(true); const parsed = parseNumericDraft(event.target.value, min, max, integer);
+      draftRef.current = event.target.value; dirtyRef.current = true;
       setError(parsed.ok ? '' : parsed.message); report(reportId, true); }} onBlur={commit}
-    onKeyDown={event => { if (event.key === 'Enter') void commit(); if (event.key === 'Escape') { revision.current = Symbol(); setDraft(value === undefined || Number.isNaN(value) ? '' : String(value)); setDirty(false); setError(''); report(reportId, false); } }} />
+    onKeyDown={event => { if (event.key === 'Enter') commit(); if (event.key === 'Escape') { revision.current = Symbol(); draftRef.current = value === undefined || Number.isNaN(value) ? '' : String(value); dirtyRef.current = false; scope?.cache.delete(cacheKey); setDraft(draftRef.current); setDirty(false); setError(''); report(reportId, false); scope?.onDraftStateChange?.(); } }} />
     {error && <span id={`${id}-error`} className="mx-error">{error}</span>}</label>;
+  return step === undefined ? field : <div className="mx-stepper">
+    <button type="button" disabled={disabled || steppedValue(-1) === null} aria-label={`Уменьшить ${label.toLowerCase()}`} onClick={() => adjust(-1)}>−</button>
+    {field}
+    <button type="button" disabled={disabled || steppedValue(1) === null} aria-label={`Увеличить ${label.toLowerCase()}`} onClick={() => adjust(1)}>+</button>
+  </div>;
 }
 export function TableRegion({ label, children }: { label: string; children: ReactNode }) {
   return <div className="mx-table-region" role="region" aria-label={label} tabIndex={0}>{children}</div>;
