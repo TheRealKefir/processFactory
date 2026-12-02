@@ -152,6 +152,8 @@ export interface HierarchyProjection {
 - `HierarchyPlan`: `patch`, `dissolveIds` (deepest-first, затем стабильный ID), `membershipDelta: Array<{entityId,fromContainerId:string|null,toContainerId:string|null}>`; null означает unassigned/root.
 - `HierarchyCommandResult`: rejected `{reason:'input'|'intent'|'confirmation',diagnostics}`; noop; confirmation_required `{plan}`; ready `{plan}`. Ready — чистый patch, не факт сохранения.
 - При требуемом dissolve и отсутствии подтверждения — confirmation_required. Неполный/лишний/дублированный список подтверждения — rejected, сравнение полного набора не зависит от порядка. Итоговый candidate валидируется после явно подтверждённого dissolve; исходный не меняется.
+
+Root принял технические уточнения H1A3 2026-12-03: `dissolveIds` сортируются по глубине полного изменённого candidate до удаления пустых wrappers, затем по ID; для explicit dissolve target используется его глубина в исходном дереве. Замена membership тем же множеством IDs в другом порядке — noop, поскольку это не порядок исполнения. Существующий порядок незатронутых containers/members сохраняется; новые/lifted members добавляются детерминированно по ID. Даже для noop/отсутствия каскада допустимы только отсутствующее подтверждение либо точный пустой список; лишнее/невалидное подтверждение отвергается. Explicit dissolve по-прежнему требует подтверждения target, а не считается пустым каскадом.
 - Owner generation/revision/permissions и durable atomic write/undo выполняются в H3. Physical delete/copy подключаются позднее к существующему model одной операцией; чистое ядро не дублирует производственные мутации.
 
 ## 8. Ограниченные пакеты и зависимость writers
