@@ -1,3 +1,4 @@
+import { assertSupportedDocumentVersions, UnsupportedSchemaVersionError } from '../types/documentVersion';
 import type { LossCase8D, ProcessSheet, ProjectDocument, SheetAnalysisResult } from '../types/domain';
 import { lossFromDto, lossToDto, projectFromDto, projectToUpdateDto, type AuthSessionDto, type ErrorResponse, type LossDto, type ProjectDto } from './dto';
 import type { AcceptanceCheckDto, CreatedInviteDto, InviteDto, PageOptions, PaginatedDto, ProjectListItemDto,
@@ -119,11 +120,15 @@ export class ApiClient {
   async createProject(name: string, initialDocument?: ProjectDocument): Promise<ProjectDocument> {
     const body: Record<string, unknown> = { name, source: initialDocument ? 'import' : 'empty' };
     if (initialDocument) {
+      assertSupportedDocumentVersions(initialDocument);
       const { syncMetadata: _syncMetadata, ...document } = structuredClone(initialDocument);
       body.initial_document = document;
     }
     const dto = await this.request<ProjectDto>('/projects', { method: 'POST', body: JSON.stringify(body) });
-    try { return projectFromDto(dto); } catch { throw invalidResponse(); }
+    try { return projectFromDto(dto); } catch (error) {
+      if (error instanceof UnsupportedSchemaVersionError) throw error;
+      throw invalidResponse();
+    }
   }
   async deleteProject(id: string): Promise<void> {
     await this.request(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -161,14 +166,17 @@ export class ApiClient {
   }
   async getProject(id: string): Promise<ProjectDocument> {
     try { return projectFromDto(await this.request<ProjectDto>(`/projects/${encodeURIComponent(id)}`)); }
-    catch (error) { if (error instanceof ApiError) throw error; throw invalidResponse(); }
+    catch (error) { if (error instanceof ApiError || error instanceof UnsupportedSchemaVersionError) throw error; throw invalidResponse(); }
   }
   async updateProject(project: ProjectDocument, expectedVersion: number, idempotencyKey?: string): Promise<ProjectDocument> {
     const dto = await this.request<ProjectDto>(`/projects/${encodeURIComponent(project.id)}`, {
       method: 'PUT', body: JSON.stringify(projectToUpdateDto(project, expectedVersion)),
       headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {},
     });
-    try { return projectFromDto(dto); } catch { throw invalidResponse(); }
+    try { return projectFromDto(dto); } catch (error) {
+      if (error instanceof UnsupportedSchemaVersionError) throw error;
+      throw invalidResponse();
+    }
   }
   async saveLoss(projectId: string, loss: LossCase8D, expectedVersion: number | null): Promise<LossCase8D> {
     const path = `/projects/${encodeURIComponent(projectId)}/losses`;

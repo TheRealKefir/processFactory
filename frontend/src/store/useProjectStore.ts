@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { assertSupportedDocumentVersions, UnsupportedSchemaVersionError } from '../types/documentVersion';
 import { ApiError } from '../api/client';
 import type { LossCase8D, ProcessSheet, ProjectDocument, SheetAnalysisResult, SyncMetadata } from '../types/domain';
 import { assertOwnership, type ClientRepository, type LossGenerationMap, type OutboxOperation, type OwnerKey, type ProjectMutation, type ProjectSnapshot } from '../storage/indexedDb';
@@ -158,6 +159,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
     const publish = (owner: OwnerKey, epoch: number, snapshot: ProjectSnapshot) => {
       if (!current(owner, epoch) || !snapshot.project) return;
       const project = snapshot.project;
+      assertSupportedDocumentVersions(project);
       set(state => ({ projects: { ...state.projects, [project.id]: project },
         outbox: [...state.outbox.filter(op => op.projectId !== project.id), ...snapshot.operations] }));
       if (analyzeSheet && get().activeProjectId === project.id) {
@@ -180,6 +182,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
       if (!api) throw new Error('Сервер недоступен.');
       const server = await api.getProject(id);
       requireCurrent(owner, epoch);
+      assertSupportedDocumentVersions(server);
       assertOwnership(owner, server);
       if (server.id !== id) throw new Error('Сервер вернул другой проект.');
       const loss = server.losses.find(item => item.id === lossId) ?? null;
@@ -200,6 +203,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
       });
     };
     const changed = (project: ProjectDocument, operations: OutboxOperation[], owner: OwnerKey): ProjectMutation => {
+      assertSupportedDocumentVersions(project);
       const next = clone(project);
       const meta = metadata(next, owner);
       const localRevision = meta.localRevision + 1;
@@ -248,6 +252,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
         try {
           const snapshot = await serialize(() => repository.loadOwner(owner));
           if (!current(owner, epoch)) return;
+          snapshot.projects.forEach(assertSupportedDocumentVersions);
           set({ projects: Object.fromEntries(snapshot.projects.map(project => [project.id, project])), outbox: snapshot.outbox,
             activeProjectId: snapshot.projects[0]?.id ?? null, loading: false });
           const active = snapshot.projects[0];
@@ -259,7 +264,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
         }
       },
       openProject: async project => {
-        const { owner, epoch } = context(); assertOwnership(owner, project);
+        const { owner, epoch } = context(); assertSupportedDocumentVersions(project); assertOwnership(owner, project);
         await serialize(async () => {
           if (!current(owner, epoch)) return;
           const snapshot = await repository.mutate(owner, project.id, before => {
@@ -406,6 +411,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
               if (op.kind === 'UPDATE_PROJECT') {
                 if (op.expectedServerVersion === null) throw new Error('Сначала создайте проект на сервере.');
                 responseProject = await api.updateProject(clone(project), op.expectedServerVersion, op.idempotencyKey);
+                assertSupportedDocumentVersions(responseProject);
                 assertOwnership(owner, responseProject);
                 if (responseProject.id !== project.id) throw new Error('Сервер вернул другой проект.');
               } else if (op.kind === 'SAVE_LOSS') responseLoss = await api.saveLoss(op.projectId, clone(op.loss), op.expectedServerVersion);
@@ -461,6 +467,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
               if (current(owner, epoch)) set({ online: true });
             } catch (error) {
               if (!current(owner, epoch)) return;
+              if (error instanceof UnsupportedSchemaVersionError) { set({ error }); break; }
               const failure = error instanceof Error ? error : new Error('Ошибка синхронизации.');
               const apiFailure = failure instanceof ApiError ? failure : null;
               const isConflict = !!apiFailure && (apiFailure.kind === 'conflict'
@@ -569,6 +576,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
         const localRevision = revision(local);
         const server = await api.getProject(id);
         if (!current(owner, epoch)) return;
+        assertSupportedDocumentVersions(server);
         assertOwnership(owner, server);
         if (server.id !== id) throw new Error('Сервер вернул другой проект.');
         await mutate(id, ({ project, operations, lossGenerations }) => {

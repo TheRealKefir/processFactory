@@ -4,6 +4,7 @@ import { compactAnalysisSnapshot } from './api/runDto';
 import { analyzeSheet } from './engine/index';
 import { createEmptyProject, createEmptySheet } from './data/defaultConfigs';
 import { migrateProjectDocument, type ProcessSheet, type ProjectDocument } from './types/domain';
+import { UnsupportedSchemaVersionError } from './types/documentVersion';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { ProjectsScreen } from './features/projects/ProjectsScreen';
 import { MapProblemDialog, type MapProblemGuard } from './features/editor/MapProblemDialog';
@@ -205,9 +206,12 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
  const saveRun=async()=>{requireServer();if(!project||!sheet)throw new Error('Сначала откройте лист.');if(!draftValid)throw new Error('Исправьте незавершённый ввод перед сохранением прогона.');await sync();const latest=stores.useProjectStore.getState().projects[project.id];if(!latest||latest.syncMetadata?.syncState==='conflict'||stores.useProjectStore.getState().outbox.some(op=>op.projectId===project.id))throw new Error('Сначала синхронизируйте проект и разрешите конфликты.');const current=latest.sheets.find(s=>s.id===sheet.id)!;return stores.api.createRun(latest.id,current,analyzeSheet(current,new Date().toISOString()),latest.version);};
  const projectQueue=state.outbox.filter(operation=>operation.projectId===project?.id);const syncState=project?.syncMetadata?.syncState;const status=auth.status==='guest'?'Гостевой режим · сохранено локально':syncState==='conflict'?'Конфликт версий':auth.status==='offline'||!state.online?'Офлайн · локальная копия':projectQueue.length?`Ожидает отправки (${projectQueue.length})`:'Онлайн · синхронизировано';
  if(auth.status==='anonymous'||auth.status==='loading'&&!auth.ownerKey)return <AuthScreen stores={stores}/>;
+ const versionError=state.error instanceof UnsupportedSchemaVersionError?state.error:auth.error instanceof UnsupportedSchemaVersionError?auth.error:null;
+ const versionRecovery=versionError?<div className="global-error" role="alert"><p>{versionError.message}</p><p>Локальные данные сохранены без изменений. Откройте проект в приложении, поддерживающем его версию.</p></div>:null;
  if(!project||!sheet||!analysis||nav.view==='projects')return <>
   <input className="sr-only" ref={input} type="file" accept="application/json,.json" aria-label="Импорт JSON" onChange={event=>{const file=event.currentTarget.files?.[0];if(file)run(()=>importFile(file));event.currentTarget.value='';}} />
   {error&&<div className="global-error" role="alert">{error}<button type="button" onClick={()=>setError('')}>Закрыть</button></div>}
+  {versionRecovery}
   <div className="sr-only" role="status" aria-live="polite">{notice}</div>
   <ProjectsScreen stores={stores} onOpen={document=>run(()=>open(document))} onCreate={name=>trackLocalAction(()=>create(name))} onImport={()=>input.current?.click()} onLogout={logout} />
  </>;
@@ -215,6 +219,7 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
  return <>
   <input className="sr-only" ref={input} type="file" accept="application/json,.json" aria-label="Импорт JSON" onChange={event=>{const file=event.currentTarget.files?.[0];if(file)run(()=>importFile(file));event.currentTarget.value='';}} />
   {error&&<div className="global-error" role="alert">{error}<button type="button" onClick={()=>setError('')}>Закрыть</button></div>}
+  {versionRecovery}
   <div className="sr-only" role="status" aria-live="polite">{notice}</div>
   <header className="app-menu">
    <button className="brand-home" type="button" onClick={()=>navigate({view:'projects'})} aria-label="Мои проекты">Производство</button>

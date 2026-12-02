@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { assertSupportedDocumentVersions } from '../types/documentVersion';
 import type { LossCase8D, ProcessSheet, ProjectDocument } from '../types/domain';
 
 export type OwnerKey = 'guest' | `user:${string}:${string}`;
@@ -60,6 +61,7 @@ export class ClientRepository {
       tx.objectStore('outbox').index('by-owner').getAll(owner),
     ]);
     await tx.done;
+    projects.forEach(item => assertSupportedDocumentVersions(item.document));
     return { projects: projects.map(item => item.document), outbox: outbox.map(item => item.operation).sort((a, b) => a.localRevision - b.localRevision || a.key.localeCompare(b.key)),
       lossGenerations: Object.fromEntries(projects.map(item => [item.id, normalizedLossGenerations(item.lossGenerations)])) };
   }
@@ -73,11 +75,13 @@ export class ClientRepository {
     const outbox = tx.objectStore('outbox');
     try {
       const current = await projects.get([owner, id]);
+      if (current) assertSupportedDocumentVersions(current.document);
       const records = (await outbox.index('by-owner').getAll(owner)).filter(item => item.operation.projectId === id);
       const before: ProjectSnapshot = { project: current?.document, operations: records.map(item => item.operation),
         lossGenerations: normalizedLossGenerations(current?.lossGenerations) };
       const next = update(before);
       if (!next) { await tx.done; return before; }
+      assertSupportedDocumentVersions(next.project);
       assertOwnership(owner, next.project);
       if (next.project.id !== id || next.operations.some(op => op.ownerKey !== owner || op.projectId !== id)
         || new Set(next.operations.map(op => op.key)).size !== next.operations.length) throw new Error('Некорректная операция синхронизации.');
@@ -98,6 +102,8 @@ export class ClientRepository {
     try {
       const project = await tx.objectStore('projects').get([owner, run.projectId]);
       if (!project) throw new Error('Проект не найден в локальном хранилище.');
+      assertSupportedDocumentVersions(project.document);
+      assertSupportedDocumentVersions({ schemaVersion: project.document.schemaVersion, sheets: [run.inputSnapshot] });
       await tx.objectStore('draftRuns').put({ ownerKey: owner, id: run.id, run });
       await tx.done;
     } catch (error) {
@@ -110,10 +116,24 @@ export class ClientRepository {
     return (await this.db.getAllFromIndex('draftRuns', 'by-owner', owner)).map(item => item.run);
   }
   async putTemplate(owner: OwnerKey, id: string, document: ProjectDocument): Promise<void> {
-    await this.db.put('templates', { ownerKey: owner, id, document });
+    assertSupportedDocumentVersions(document);
+    const tx = this.db.transaction('templates', 'readwrite');
+    try {
+      const current = await tx.store.get([owner, id]);
+      if (current) assertSupportedDocumentVersions(current.document);
+      assertSupportedDocumentVersions(document);
+      await tx.store.put({ ownerKey: owner, id, document });
+      await tx.done;
+    } catch (error) {
+      try { tx.abort(); } catch { /* Транзакция могла уже завершиться. */ }
+      await tx.done.catch(() => undefined);
+      throw error;
+    }
   }
   async getTemplate(owner: OwnerKey, id: string): Promise<ProjectDocument | undefined> {
-    return (await this.db.get('templates', [owner, id]))?.document;
+    const document = (await this.db.get('templates', [owner, id]))?.document;
+    if (document) assertSupportedDocumentVersions(document);
+    return document;
   }
   async deleteProject(owner: OwnerKey, id: string): Promise<void> {
     const tx = this.db.transaction(['projects', 'outbox', 'draftRuns'], 'readwrite');

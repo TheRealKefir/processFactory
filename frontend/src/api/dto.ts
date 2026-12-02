@@ -1,3 +1,4 @@
+import { assertSupportedDocumentVersions } from '../types/documentVersion';
 import { isValidLossRootSource, type ComputedShiftMark, type LossCase8D, type ProcessSheet, type ProjectDocument, type SheetAnalysisResult } from '../types/domain';
 
 export type Role = 'leader' | 'analyst' | 'developer' | 'checker';
@@ -81,6 +82,7 @@ export interface ProjectUpdateDto {
   compare_baseline_sheet_id: string | null; sheets: ProcessSheet[];
 }
 export function projectToUpdateDto(project: ProjectDocument, expectedVersion: number): ProjectUpdateDto {
+  assertSupportedDocumentVersions(project);
   return { expected_version: expectedVersion, name: project.name, schema_version: project.schemaVersion,
     active_sheet_id: project.activeSheetId, compare_baseline_sheet_id: project.compareBaselineSheetId,
     sheets: structuredClone(project.sheets) };
@@ -91,6 +93,7 @@ export function projectFromDto(dto: ProjectDto): ProjectDocument {
     || typeof dto.name !== 'string' || typeof dto.updated_at !== 'string'
     || !dto.losses.every(isValidLossRootSource)
     || !dto.sheets.some(sheet => sheet.id === dto.active_sheet_id)) throw new TypeError('Некорректный ответ проекта');
+  assertSupportedDocumentVersions({ schemaVersion: dto.schema_version, sheets: dto.sheets });
   return { id: dto.id, teamId: dto.team_id, name: dto.name, templateCode: dto.template_code,
     schemaVersion: dto.schema_version, activeSheetId: dto.active_sheet_id,
     compareBaselineSheetId: dto.compare_baseline_sheet_id, version: dto.version, updatedAt: dto.updated_at,
