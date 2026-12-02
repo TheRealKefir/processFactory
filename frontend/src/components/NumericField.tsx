@@ -87,7 +87,7 @@ export function NumericField({ label, fieldKey, value, onCommit, min, max, integ
       report(false); return;
     }
     setError('');
-    if (number === value) { setDirty(false); report(true); return; }
+    if (number === value) { scope?.cache.delete(fieldId); setDirty(false); report(true); return; }
     const savingRevision = revision.current;
     pendingRevision.current = savingRevision;
     report(false);
@@ -114,6 +114,7 @@ export function NumericField({ label, fieldKey, value, onCommit, min, max, integ
         if (event.key === 'Enter') { event.preventDefault(); void commit(); }
         if (event.key === 'Escape') {
           event.preventDefault(); revision.current = Symbol();
+          scope?.cache.delete(fieldId);
           setDraft(value == null ? '' : String(value)); setDirty(false); setError(''); report(true);
         }
       }} />

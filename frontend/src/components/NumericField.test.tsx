@@ -4,6 +4,18 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { NumericDraftContext, NumericField, type SharedNumericDraft } from './NumericField';
 afterEach(cleanup);
 describe('numeric draft fields',()=>{
+ it.each(['Escape','same-value commit'])('clears the scoped cache before publishing validity after %s',mode=>{
+  const cache=new Map<string,SharedNumericDraft>();
+  const seenDirty:boolean[]=[];
+  render(<NumericDraftContext.Provider value={{scope:'sheet:node',cache}}><NumericField label="Время" value={3} onCommit={vi.fn()}
+   onValidity={valid=>{if(valid)seenDirty.push(cache.has('sheet:node:Время'));}}/></NumericDraftContext.Provider>);
+  const field=screen.getByLabelText('Время');
+  fireEvent.change(field,{target:{value:'-'}});
+  if(mode==='same-value commit')fireEvent.change(field,{target:{value:'3'}});
+  expect(cache.size).toBe(1);
+  if(mode==='Escape')fireEvent.keyDown(field,{key:'Escape'});else fireEvent.blur(field);
+  expect(seenDirty).toEqual([false]);
+ });
  it('acknowledges a successful scoped save after unmount and restores the saved value cleanly',async()=>{
   let finish!:()=>void;const pending=new Promise<void>(resolve=>{finish=resolve;});
   const cache=new Map<string,SharedNumericDraft>(), validity=vi.fn();
