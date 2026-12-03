@@ -1,12 +1,13 @@
 """ProcessDocument schema uses canonical camelCase fields inside sheets."""
 
 from datetime import datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
 
 from app.schemas.common import DocumentModel, Key, WriteModel
+from app.schemas.hierarchy import ProcessHierarchy, validate_hierarchy
 from app.schemas.losses import LossDocument
 
 Nonnegative = Annotated[float, Field(ge=0)]
@@ -190,10 +191,9 @@ class Finance(DocumentModel):
     fixedOverheadAllocationFactor: float = Field(ge=0, le=1)
 
 
-class ProcessSheet(DocumentModel):
+class _PhysicalSheet(DocumentModel):
     id: Key
     name: str = Field(min_length=1, max_length=200)
-    schemaVersion: Literal[2]
     viewLevel: Literal["stations", "steps"]
     shiftConfig: ShiftConfig
     groups: list[Group] = Field(max_length=1000)
@@ -242,28 +242,80 @@ class ProcessSheet(DocumentModel):
         return self
 
 
+class ProcessSheetV2(_PhysicalSheet):
+    schemaVersion: Literal[2]
+
+
+class ProcessSheetV3(_PhysicalSheet):
+    schemaVersion: Literal[3]
+    hierarchy: ProcessHierarchy | None = None
+
+    @field_validator("hierarchy", mode="before")
+    @classmethod
+    def hierarchy_not_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError(
+                "Иерархия должна отсутствовать либо содержать непустой список контейнеров."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def hierarchy_integrity(self) -> Self:
+        if self.hierarchy is not None:
+            source_ids = {
+                item.id
+                for items in (self.groups, self.nodes, self.edges, self.stickies)
+                for item in items
+            }
+            eligible_ids = {group.id for group in self.groups} | {
+                node.id
+                for node in self.nodes
+                if node.kind in {"workstation", "machine", "assembly", "otk", "operation"}
+            }
+            validate_hierarchy(self.hierarchy, source_ids, eligible_ids)
+        return self
+
+
+# Keep the existing v2 class API for known legacy fixtures/seed callers.
+ProcessSheet = ProcessSheetV2
+VersionedProcessSheet = Annotated[
+    ProcessSheetV2 | ProcessSheetV3, Field(discriminator="schemaVersion")
+]
+_sheet_adapter = TypeAdapter(VersionedProcessSheet)
+
+
+def validate_process_sheet(value: object) -> ProcessSheetV2 | ProcessSheetV3:
+    return _sheet_adapter.validate_python(value)
+
+
 class DocumentImport(DocumentModel):
     id: str
     teamId: str
     name: str = Field(min_length=1, max_length=200)
     templateCode: str = Field(max_length=64)
-    schemaVersion: Literal[2]
+    schemaVersion: Literal[2, 3]
     activeSheetId: Key
     compareBaselineSheetId: Key | None = None
-    sheets: list[ProcessSheet] = Field(min_length=1, max_length=30)
+    sheets: list[VersionedProcessSheet] = Field(min_length=1, max_length=30)
     losses: list[LossDocument] = Field(default_factory=list)
     version: int = Field(ge=1)
     updatedAt: str
 
     @model_validator(mode="after")
     def sheets_valid(self) -> Self:
-        validate_sheets(self.sheets, self.activeSheetId, self.compareBaselineSheetId)
+        validate_sheets(
+            self.sheets, self.activeSheetId, self.compareBaselineSheetId, self.schemaVersion
+        )
         if any(loss.sheetId not in {sheet.id for sheet in self.sheets} for loss in self.losses):
             raise ValueError("Карточка потерь ссылается на отсутствующий лист.")
         return self
 
 
-def validate_sheets(sheets: list[ProcessSheet], active: str, baseline: str | None) -> None:
+def validate_sheets(
+    sheets: list[VersionedProcessSheet], active: str, baseline: str | None, version: int
+) -> None:
+    if any(sheet.schemaVersion != version for sheet in sheets):
+        raise ValueError("Версии документа и всех листов должны совпадать.")
     keys = {s.id for s in sheets}
     if len(keys) != len(sheets):
         raise ValueError("Идентификаторы листов должны быть уникальны.")
@@ -292,17 +344,19 @@ class ProjectCreateRequest(WriteModel):
         return self
 
 
-class ProjectUpdateRequest(WriteModel):
+class ProjectUpdateRequest(DocumentModel):
     expected_version: int = Field(ge=1)
     name: str = Field(min_length=1, max_length=200)
-    schema_version: Literal[2] = 2
+    schema_version: Literal[2, 3] = 2
     active_sheet_id: Key
     compare_baseline_sheet_id: Key | None = None
-    sheets: list[ProcessSheet] = Field(min_length=1, max_length=30)
+    sheets: list[VersionedProcessSheet] = Field(min_length=1, max_length=30)
 
     @model_validator(mode="after")
     def sheets_valid(self) -> Self:
-        validate_sheets(self.sheets, self.active_sheet_id, self.compare_baseline_sheet_id)
+        validate_sheets(
+            self.sheets, self.active_sheet_id, self.compare_baseline_sheet_id, self.schema_version
+        )
         return self
 
 
@@ -321,5 +375,5 @@ class ProjectListItemResponse(BaseModel):
 
 class ProjectDetailResponse(ProjectListItemResponse):
     compare_baseline_sheet_id: str | None
-    sheets: list[ProcessSheet]
+    sheets: list[VersionedProcessSheet]
     losses: list[LossDocument]

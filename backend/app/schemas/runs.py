@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from app.schemas.common import DocumentModel, Key, guard_json
-from app.schemas.projects import ComputedMark, ProcessSheet
+from app.schemas.projects import ComputedMark, validate_process_sheet
 
 Money = Annotated[Decimal, Field(ge=0, max_digits=14, decimal_places=2)]
 RunDecimal = Annotated[Decimal, Field(ge=0, max_digits=38, decimal_places=18)]
@@ -47,8 +47,8 @@ class ShiftRunCreateRequest(DocumentModel):
         # Responses inherit this validator; historical metadata must stay readable unchanged.
         if cls is ShiftRunCreateRequest:
             version = value.get("schema_version")
-            if not isinstance(version, (int, float)) or version != 2:
-                raise ValueError("Для нового прогона поддерживается только schema_version=2.")
+            if not isinstance(version, (int, float)) or version not in (2, 3):
+                raise ValueError("Для нового прогона поддерживается schema_version=2 или 3.")
             snapshot = value.get("input_snapshot")
             if isinstance(snapshot, dict) and version != snapshot.get("schemaVersion"):
                 raise ValueError(
@@ -77,7 +77,7 @@ class ShiftRunCreateRequest(DocumentModel):
             raise ValueError("При неизвестном выпуске себестоимость должна быть null.")
         if self.valid_output is not None and self.valid_output > 0 and self.division_by_zero:
             raise ValueError("При положительном выпуске division_by_zero должен быть false.")
-        ProcessSheet.model_validate(self.input_snapshot)
+        validate_process_sheet(self.input_snapshot)
         return self
 
 

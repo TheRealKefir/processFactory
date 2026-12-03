@@ -14,8 +14,8 @@ from tests.test_numeric_and_sheet_integrity import loss_payload, run_payload
 from tests.test_projects_and_validation import update_payload
 
 INVALID_DOCUMENT_VERSIONS = [
-    pytest.param("root", 3, id="future-root"),
-    pytest.param("later_sheet", 3, id="future-later-sheet"),
+    pytest.param("root", 4, id="future-root"),
+    pytest.param("later_sheet", 4, id="future-later-sheet"),
     pytest.param("later_sheet", 1, id="mixed-legacy-later-sheet"),
     pytest.param("root", None, id="null-root"),
     pytest.param("root", "2", id="string-root"),

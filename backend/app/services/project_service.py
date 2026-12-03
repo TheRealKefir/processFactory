@@ -15,19 +15,21 @@ from app.repositories.resources import (
     get_team_project,
     page,
     update_versioned,
+    version_conflict_error,
 )
 from app.schemas.losses import LossCaseCreateRequest, LossDocument
 from app.schemas.projects import (
-    ProcessSheet,
     ProjectCreateRequest,
     ProjectDetailResponse,
     ProjectListItemResponse,
     ProjectUpdateRequest,
+    VersionedProcessSheet,
+    validate_process_sheet,
 )
 from app.seed.defaults import empty_sheet
 
 
-def sheet_record(project_id: UUID, sheet: ProcessSheet, order: int) -> ProjectSheet:
+def sheet_record(project_id: UUID, sheet: VersionedProcessSheet, order: int) -> ProjectSheet:
     data = sheet.model_dump(mode="json", by_alias=True, exclude_unset=True)
     shift = sheet.shiftConfig
     return ProjectSheet(
@@ -44,7 +46,9 @@ def sheet_record(project_id: UUID, sheet: ProcessSheet, order: int) -> ProjectSh
         vpp_limit_min=shift.vppLimitMin,
         time_unit_confirmed=shift.timeUnitConfirmed,
         shift_config_jsonb={**data["shiftConfig"], "testDivZeroMode": sheet.testDivZeroMode},
-        graph_jsonb={k: data[k] for k in ("groups", "nodes", "edges", "stickies")},
+        graph_jsonb={
+            k: data[k] for k in ("groups", "nodes", "edges", "stickies", "hierarchy") if k in data
+        },
         manual_marks_jsonb=data["manualMarks"],
         nzp_jsonb=data["nzpItems"],
         finance_jsonb=data["finance"],
@@ -52,9 +56,9 @@ def sheet_record(project_id: UUID, sheet: ProcessSheet, order: int) -> ProjectSh
     )
 
 
-def sheet_document(row: ProjectSheet) -> ProcessSheet:
+def sheet_document(row: ProjectSheet) -> VersionedProcessSheet:
     shift = {k: v for k, v in row.shift_config_jsonb.items() if k != "testDivZeroMode"}
-    return ProcessSheet.model_validate(
+    return validate_process_sheet(
         {
             "id": row.sheet_key,
             "name": row.name,
@@ -131,6 +135,7 @@ async def create(
     project = Project(
         team_id=user.team_id,
         name=data.name,
+        schema_version=document.schemaVersion if document else sheets[0].schemaVersion,
         template_code=document.templateCode if document else "empty",
         active_sheet_id=document.activeSheetId if document else sheets[0].id,
         compare_baseline_sheet_id=document.compareBaselineSheetId if document else None,
@@ -209,6 +214,20 @@ async def update_project(
     db: AsyncSession, user: CurrentUser, project_id: UUID, data: ProjectUpdateRequest
 ) -> ProjectDetailResponse:
     project = await get_team_project(db, project_id, user, "projects:write", lock=True)
+    if project.version != data.expected_version:
+        raise version_conflict_error(project)
+    if project.schema_version > data.schema_version:
+        message = "Сохранённый проект новой версии нельзя заменить документом старой версии."
+        raise AppError(
+            422,
+            "UNSUPPORTED_SCHEMA_VERSION",
+            message,
+            field_errors=[
+                FieldErrorItem(
+                    field="schema_version", message=message, code="UNSUPPORTED_SCHEMA_VERSION"
+                )
+            ],
+        )
     linked_loss = await db.scalar(
         select(LossCase.id)
         .where(

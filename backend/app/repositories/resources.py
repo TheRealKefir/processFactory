@@ -84,6 +84,16 @@ async def page[T: Base](
     return list(rows), total or 0
 
 
+def version_conflict_error(row: Project | LossCase) -> AppError:
+    """Use identical conflict details for locked preflight and the atomic update guard."""
+    return AppError(
+        409,
+        "VERSION_CONFLICT",
+        "Документ изменён. Разрешите конфликт версий.",
+        meta={"server_version": row.version, "server_updated_at": row.updated_at.isoformat()},
+    )
+
+
 async def update_versioned(
     db: AsyncSession, row: Project | LossCase, team_id: UUID, expected: int, values: dict[str, Any]
 ) -> None:
@@ -104,12 +114,7 @@ async def update_versioned(
     )
     if found is None:
         await db.refresh(row)
-        raise AppError(
-            409,
-            "VERSION_CONFLICT",
-            "Документ изменён. Разрешите конфликт версий.",
-            meta={"server_version": row.version, "server_updated_at": row.updated_at.isoformat()},
-        )
+        raise version_conflict_error(row)
     await db.refresh(row)
 
 
