@@ -84,7 +84,7 @@ async def test_project_import_and_loss_api_preserve_ishikawa_branch(client: Asyn
         "teamId": project["team_id"],
         "name": "Импорт",
         "templateCode": "empty",
-        "schemaVersion": 2,
+        "schemaVersion": project["schema_version"],
         "activeSheetId": project["active_sheet_id"],
         "compareBaselineSheetId": None,
         "sheets": project["sheets"],

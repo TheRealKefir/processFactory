@@ -1,9 +1,10 @@
 """Independent empty process document; industry templates are deferred."""
 
-from app.schemas.projects import ProcessSheet
+from app.schemas.projects import ProcessSheet, ProcessSheetV3
 
 
 def empty_sheet() -> ProcessSheet:
+    """Historical v2 factory used by existing seed/snapshot fixtures."""
     return ProcessSheet.model_validate(
         {
             "id": "shift_1",
@@ -128,3 +129,9 @@ def empty_sheet() -> ProcessSheet:
             "testDivZeroMode": False,
         }
     )
+
+
+def current_empty_sheet() -> ProcessSheetV3:
+    """New editable sheets use v3 without inventing a hierarchy or rewriting old data."""
+    source = empty_sheet().model_dump(mode="json", by_alias=True, exclude_unset=True)
+    return ProcessSheetV3.model_validate({**source, "schemaVersion": 3})

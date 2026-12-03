@@ -68,7 +68,7 @@ def run_payload(project: dict) -> dict:
         "sheet_key": project["active_sheet_id"],
         "project_version": project["version"],
         "engine_version": "2.0.0-provisional",
-        "schema_version": 2,
+        "schema_version": project["sheets"][0]["schemaVersion"],
         "input_hash": "c" * 64,
         "input_snapshot": project["sheets"][0],
         "valid_output": "1.5",

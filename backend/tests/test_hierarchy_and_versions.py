@@ -291,11 +291,9 @@ async def test_upgrade_preserves_old_runs_losses_and_rejects_downgrade_atomicall
     client: AsyncClient,
 ) -> None:
     headers = bearer(await bootstrap(client))
-    response = await client.post(
-        "/api/projects", headers=headers, json={"name": "До H", "source": "empty"}
-    )
-    assert response.status_code == 201
-    original = response.json()
+    legacy_sheet = empty_sheet().model_dump(mode="json", by_alias=True, exclude_unset=True)
+    original = await create_import(client, headers, legacy_sheet)
+    assert original["schema_version"] == 2
     base = f"/api/projects/{original['id']}"
     old_run = await client.post(base + "/runs", headers=headers, json=run_payload(original))
     assert old_run.status_code == 201, old_run.text

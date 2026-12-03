@@ -42,8 +42,16 @@ async def persisted_state(client: AsyncClient, headers: dict[str, str], base: st
 
 async def existing_project(client: AsyncClient) -> tuple[dict[str, str], str, dict]:
     headers = bearer(await bootstrap(client))
+    # These rejection/history cases deliberately start from an actual v2 document.
+    sheet = empty_sheet().model_dump(mode="json", by_alias=True, exclude_unset=True)
+    document = {
+        "id": "legacy-source", "teamId": "legacy-team", "name": "Проверка версий",
+        "templateCode": "empty", "schemaVersion": 2, "activeSheetId": sheet["id"],
+        "sheets": [sheet], "losses": [], "version": 1, "updatedAt": "2026-12-01T00:00:00Z",
+    }
     response = await client.post(
-        "/api/projects", headers=headers, json={"name": "Проверка версий", "source": "empty"}
+        "/api/projects", headers=headers,
+        json={"name": "Проверка версий", "source": "import", "initial_document": document},
     )
     assert response.status_code == 201, response.text
     project = response.json()
