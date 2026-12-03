@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { assertSupportedDocumentVersions } from '../types/documentVersion';
-import type { LossCase8D, ProcessSheet, ProjectDocument } from '../types/domain';
+import { migrateProjectDocument, type LossCase8D, type ProcessSheet, type ProjectDocument } from '../types/domain';
 
 export type OwnerKey = 'guest' | `user:${string}:${string}`;
 export function userOwnerKey(teamId: string, userId: string): OwnerKey {
@@ -50,20 +50,39 @@ function normalizedLossGenerations(value: unknown): LossGenerationMap {
   return Object.fromEntries(entries) as LossGenerationMap;
 }
 
+function upgradeProjectRecord(owner: OwnerKey, record: ProjectRecord) {
+  assertOwnership(owner, record.document);
+  if (record.id !== record.document.id) throw new Error('Идентификатор локального проекта не совпадает с ключом.');
+  const upgraded = migrateProjectDocument(record.document);
+  return { record: { ...record, document: upgraded.document }, migrated: upgraded.migrated };
+}
+
 /** Все доменные записи имеют составной ключ владельца; токены сюда не передаются. */
 export class ClientRepository {
   constructor(private readonly db: IDBPDatabase<FactorySchema>) {}
   close(): void { this.db.close(); }
   async loadOwner(owner: OwnerKey): Promise<OwnerSnapshot> {
-    const tx = this.db.transaction(['projects', 'outbox'], 'readonly');
-    const [projects, outbox] = await Promise.all([
-      tx.objectStore('projects').index('by-owner').getAll(owner),
-      tx.objectStore('outbox').index('by-owner').getAll(owner),
-    ]);
-    await tx.done;
-    projects.forEach(item => assertSupportedDocumentVersions(item.document));
-    return { projects: projects.map(item => item.document), outbox: outbox.map(item => item.operation).sort((a, b) => a.localRevision - b.localRevision || a.key.localeCompare(b.key)),
-      lossGenerations: Object.fromEntries(projects.map(item => [item.id, normalizedLossGenerations(item.lossGenerations)])) };
+    const tx = this.db.transaction(['projects', 'outbox'], 'readwrite');
+    try {
+      const [projects, outbox] = await Promise.all([
+        tx.objectStore('projects').index('by-owner').getAll(owner),
+        tx.objectStore('outbox').index('by-owner').getAll(owner),
+      ]);
+      projects.forEach(item => assertSupportedDocumentVersions(item.document));
+      const upgraded = projects.map(item => upgradeProjectRecord(owner, item));
+      for (const item of upgraded) {
+        if (item.migrated) await tx.objectStore('projects').put(item.record);
+      }
+      // Outbox identities/bases and all sidecars remain untouched in this transaction.
+      await tx.done;
+      return { projects: upgraded.map(item => item.record.document),
+        outbox: outbox.map(item => item.operation).sort((a, b) => a.localRevision - b.localRevision || a.key.localeCompare(b.key)),
+        lossGenerations: Object.fromEntries(projects.map(item => [item.id, normalizedLossGenerations(item.lossGenerations)])) };
+    } catch (error) {
+      try { tx.abort(); } catch { /* Транзакция могла уже завершиться. */ }
+      await tx.done.catch(() => undefined);
+      throw error;
+    }
   }
   async commit(owner: OwnerKey, project: ProjectDocument, operations: OutboxOperation[], lossGenerations?: LossGenerationMap): Promise<void> {
     await this.mutate(owner, project.id, () => ({ project, operations, lossGenerations }));
@@ -75,22 +94,23 @@ export class ClientRepository {
     const outbox = tx.objectStore('outbox');
     try {
       const current = await projects.get([owner, id]);
-      if (current) assertSupportedDocumentVersions(current.document);
+      const upgraded = current ? upgradeProjectRecord(owner, current) : undefined;
       const records = (await outbox.index('by-owner').getAll(owner)).filter(item => item.operation.projectId === id);
-      const before: ProjectSnapshot = { project: current?.document, operations: records.map(item => item.operation),
+      if (upgraded?.migrated) await projects.put(upgraded.record);
+      const before: ProjectSnapshot = { project: upgraded?.record.document, operations: records.map(item => item.operation),
         lossGenerations: normalizedLossGenerations(current?.lossGenerations) };
       const next = update(before);
       if (!next) { await tx.done; return before; }
-      assertSupportedDocumentVersions(next.project);
-      assertOwnership(owner, next.project);
+      const document = migrateProjectDocument(next.project).document;
+      assertOwnership(owner, document);
       if (next.project.id !== id || next.operations.some(op => op.ownerKey !== owner || op.projectId !== id)
         || new Set(next.operations.map(op => op.key)).size !== next.operations.length) throw new Error('Некорректная операция синхронизации.');
       const nextLossGenerations = normalizedLossGenerations(next.lossGenerations ?? before.lossGenerations);
-      await projects.put({ ownerKey: owner, id, document: next.project, lossGenerations: nextLossGenerations });
+      await projects.put({ ownerKey: owner, id, document, lossGenerations: nextLossGenerations });
       for (const record of records) await outbox.delete([owner, record.key]);
       for (const operation of next.operations) await outbox.put({ ownerKey: owner, key: operation.key, operation });
       await tx.done;
-      return { project: structuredClone(next.project), operations: structuredClone(next.operations), lossGenerations: structuredClone(nextLossGenerations) };
+      return { project: document, operations: structuredClone(next.operations), lossGenerations: structuredClone(nextLossGenerations) };
     } catch (error) {
       try { tx.abort(); } catch { /* Транзакция могла уже завершиться. */ }
       await tx.done.catch(() => undefined);
@@ -122,7 +142,7 @@ export class ClientRepository {
       const current = await tx.store.get([owner, id]);
       if (current) assertSupportedDocumentVersions(current.document);
       assertSupportedDocumentVersions(document);
-      await tx.store.put({ ownerKey: owner, id, document });
+      await tx.store.put({ ownerKey: owner, id, document: migrateProjectDocument(document).document });
       await tx.done;
     } catch (error) {
       try { tx.abort(); } catch { /* Транзакция могла уже завершиться. */ }
@@ -132,8 +152,7 @@ export class ClientRepository {
   }
   async getTemplate(owner: OwnerKey, id: string): Promise<ProjectDocument | undefined> {
     const document = (await this.db.get('templates', [owner, id]))?.document;
-    if (document) assertSupportedDocumentVersions(document);
-    return document;
+    return document ? migrateProjectDocument(document).document : undefined;
   }
   async deleteProject(owner: OwnerKey, id: string): Promise<void> {
     const tx = this.db.transaction(['projects', 'outbox', 'draftRuns'], 'readwrite');

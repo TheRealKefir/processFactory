@@ -6,7 +6,7 @@ import { numberFromWire } from '../dto';
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 const project = createEmptyProject('p', 'team');
-const detail = { id: 'p', team_id: 'team', name: project.name, template_code: 'custom', schema_version: 2,
+const detail = { id: 'p', team_id: 'team', name: project.name, template_code: 'custom', schema_version: 3,
   active_sheet_id: project.activeSheetId, compare_baseline_sheet_id: null, version: 1,
   updated_at: '2026-11-28T00:00:00Z', created_at: '2026-11-28T00:00:00Z', sheets_count: 1,
   sheets: project.sheets, losses: [] };
@@ -100,7 +100,7 @@ describe('application endpoint transport', () => {
       return json(response);
     } });
     const run = await client.createRun('p', sheet, analysis, 7);
-    expect(saved).toMatchObject({ sheet_key: 'sheet_1', project_version: 7, schema_version: 2,
+    expect(saved).toMatchObject({ sheet_key: 'sheet_1', project_version: 7, schema_version: 3,
       valid_output: 1.5, raw_output: 3, nzp_qty: 0.25, vpp_min: 64 / 60,
       input_hash: analysis.calculationMetadata.inputHash, input_snapshot: sheet, summary: { ...analysis, simulation: { ...analysis.simulation, edgeBufferHistory: { timelineVersion: 1, source: 'simulation', status: 'not_recorded', final: analysis.simulation!.edgeBufferHistory!.final } } } });
     expect(numberFromWire(run.valid_output)).toBe(1.5);

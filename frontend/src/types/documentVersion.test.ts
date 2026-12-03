@@ -14,13 +14,13 @@ function documentWithVersions(rootVersion: unknown, sheetVersions: readonly unkn
 }
 
 describe('document schema version preflight through public migration', () => {
-  it.each([3, 99])('rejects future root version %s without normalizing the source', version => {
+  it.each([4, 99])('rejects future root version %s without normalizing the source', version => {
     const raw = documentWithVersions(version, [2]);
     const before = structuredClone(raw);
 
     expect(() => migrateProjectDocument(raw)).toThrowError(expect.objectContaining({
       code: 'UNSUPPORTED_SCHEMA_VERSION', fieldPath: 'schemaVersion',
-      receivedVersion: version, supportedVersions: [1, 2],
+      receivedVersion: version, supportedVersions: [1, 2, 3],
     }));
     expect(raw).toEqual(before);
   });
@@ -59,6 +59,9 @@ describe('document schema version preflight through public migration', () => {
     { root: 2, sheet: 1, supported: [2] },
     { root: 1, sheet: 2, supported: [1] },
     { root: undefined, sheet: 2, supported: [1] },
+    { root: 3, sheet: undefined, supported: [3] },
+    { root: 3, sheet: 2, supported: [3] },
+    { root: 3, sheet: 4, supported: [3] },
   ])('rejects mixed root=$root / sheet=$sheet versions', ({ root, sheet, supported }) => {
     expect(() => migrateProjectDocument(documentWithVersions(root, [sheet])))
       .toThrowError(expect.objectContaining({
@@ -71,14 +74,15 @@ describe('document schema version preflight through public migration', () => {
     { root: undefined, sheets: [undefined, 1] },
     { root: 1, sheets: [1, undefined] },
     { root: 2, sheets: [2, 2] },
+    { root: 3, sheets: [3, 3] },
   ])('preserves supported root=$root / sheets=$sheets sources', ({ root, sheets }) => {
     const raw = documentWithVersions(root, sheets);
     const before = structuredClone(raw);
     const result = migrateProjectDocument(raw);
 
-    expect(result.document.schemaVersion).toBe(2);
-    expect(result.document.sheets.map(sheet => sheet.schemaVersion)).toEqual([2, 2]);
-    expect(result.migrated).toBe(root !== 2);
+    expect(result.document.schemaVersion).toBe(3);
+    expect(result.document.sheets.map(sheet => sheet.schemaVersion)).toEqual([3, 3]);
+    expect(result.migrated).toBe(root !== 3);
     expect(raw).toEqual(before);
   });
 
@@ -88,7 +92,7 @@ describe('document schema version preflight through public migration', () => {
     delete raw['schemaVersion'];
     delete sheets[0]!['schemaVersion'];
 
-    expect(migrateProjectDocument(raw).document.schemaVersion).toBe(2);
+    expect(migrateProjectDocument(raw).document.schemaVersion).toBe(3);
     expect(raw).not.toHaveProperty('schemaVersion');
     expect(sheets[0]).not.toHaveProperty('schemaVersion');
   });
@@ -105,7 +109,7 @@ describe('document schema version preflight through public migration', () => {
   );
 
   it.each(['root', 'later sheet'] as const)('rejects future %s before cloning unrelated properties', location => {
-    const raw = documentWithVersions(location === 'root' ? 3 : 2, location === 'root' ? [2] : [2, 3]);
+    const raw = documentWithVersions(location === 'root' ? 4 : 3, location === 'root' ? [3] : [3, 4]);
     let poisonReads = 0;
     Object.defineProperty(raw.sheets[0]!, 'unrelatedDraft', {
       enumerable: true,

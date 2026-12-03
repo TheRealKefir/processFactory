@@ -77,7 +77,7 @@ describe('read-only buffer playback', () => {
     if (change === 'project') next.projectId = 'another-project';
     if (change === 'sheet') next.sheet.id = 'another-sheet';
     if (change === 'hash') { next.sheet.nodes[0]!.stockQty = 1; next.analysis.calculationMetadata.inputHash = computeInputHash(next.sheet); }
-    if (change === 'engine') next.analysis.calculationMetadata.engineVersion = '2.2.0-provisional';
+    if (change === 'engine') next.analysis.calculationMetadata.engineVersion = '2.3.0-provisional';
     view.rerender(<Harness {...next} />);
     expect(screen.queryByDisplayValue('1,75')).toBeNull();
     if (!(screen.getByText('Очереди DES').closest('details') as HTMLDetailsElement).open) openViewer();

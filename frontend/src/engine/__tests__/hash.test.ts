@@ -76,12 +76,21 @@ describe('computeInputHash', () => {
     expect(new Set([missing, notNumber, infinite]).size).toBe(3);
   });
 
-  it('includes the engine version in a canonical calculation envelope', () => {
+  it('preserves the historical v2/engine2.1 golden with its explicit version context', () => {
     // Independently verified with Python hashlib SHA-256 over canonical JSON, engineVersion 2.1.
     const input = {
       schemaVersion: 2, groups: [], nodes: [], edges: [], shiftConfig: {}, manualMarks: [],
       nzpItems: [], safety: {}, personnel: {}, finance: {}, testDivZeroMode: false,
     } as unknown as ProcessSheet;
-    expect(computeInputHash(input)).toBe('6a8ab9daabeb5fea31f37140acb8e917d9f4e27e0b67902867b8dd1837c27e6a');
+    expect(computeInputHash(input, '2.1.0-provisional')).toBe('6a8ab9daabeb5fea31f37140acb8e917d9f4e27e0b67902867b8dd1837c27e6a');
+  });
+
+  it('includes the current v3/engine2.2 envelope in a separately verified golden', () => {
+    // Independently computed with Python hashlib over sorted compact JSON.
+    const input = {
+      schemaVersion: 3, groups: [], nodes: [], edges: [], shiftConfig: {}, manualMarks: [],
+      nzpItems: [], safety: {}, personnel: {}, finance: {}, testDivZeroMode: false,
+    } as unknown as ProcessSheet;
+    expect(computeInputHash(input)).toBe('82522dda851e0a0dd17134905c451e7f954b241954d1d3715d4e75f8decc42b5');
   });
 });

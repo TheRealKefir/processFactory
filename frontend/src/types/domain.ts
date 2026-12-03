@@ -1,13 +1,14 @@
 /**
  * Канонические типы доменной модели и расчётного ядра.
- * Версия контракта: schemaVersion = 2, engineVersion = '2.1.0-provisional'.
+ * Версия контракта: schemaVersion = 3, engineVersion = '2.2.0-provisional'.
  * Модуль полностью изолирован от React, DOM, сети и Web Storage.
  */
 
 import { assertSupportedDocumentVersions } from './documentVersion';
+import type { ProcessHierarchy } from '../hierarchy/types';
 
-export const CURRENT_SCHEMA_VERSION = 2 as const;
-export const CURRENT_ENGINE_VERSION = '2.1.0-provisional' as const;
+export const CURRENT_SCHEMA_VERSION = 3 as const;
+export const CURRENT_ENGINE_VERSION = '2.2.0-provisional' as const;
 
 export type TimeUnit = 'сек' | 'мин' | null;
 
@@ -306,6 +307,7 @@ export interface ProcessSheet {
   personnel: PersonnelSatisfaction;
   finance: FinancialConfig;
   testDivZeroMode: boolean;
+  hierarchy?: ProcessHierarchy;
 }
 
 export type SyncState = 'synced' | 'pending' | 'conflict' | 'offline';
@@ -723,7 +725,7 @@ function cloneDocumentValue(value: unknown, ancestors = new Set<object>()): unkn
   return cloned;
 }
 
-function migrateSheet(
+function migrateLegacySheetToV2(
   rawSheet: unknown,
   sheetIndex: number,
   warnings: ValidationDiagnostic[],
@@ -736,8 +738,8 @@ function migrateSheet(
   const cloned = cloneDocumentValue(rawSheet) as Record<string, unknown>;
   const sheetId = typeof cloned['id'] === 'string' ? cloned['id'] : `sheet_${sheetIndex + 1}`;
 
-  if (cloned['schemaVersion'] !== CURRENT_SCHEMA_VERSION) {
-    cloned['schemaVersion'] = CURRENT_SCHEMA_VERSION;
+  if (cloned['schemaVersion'] !== 2) {
+    cloned['schemaVersion'] = 2;
     migrated = true;
   }
 
@@ -816,7 +818,8 @@ function migrateSheet(
 }
 
 /**
- * Мигрирует сырой JSON документа проекта (v1 -> v2) в канонический `ProjectDocument`.
+ * Мигрирует editable JSON: legacy/v1 -> v2 -> v3; v2 -> v3 меняет только метки.
+ * Сохранённые snapshots прогонов через эту функцию не проходят.
  * Не использует `Date.now()` или `Math.random()`.
  */
 export function migrateProjectDocument(raw: unknown): DocumentMigrationResult {
@@ -828,6 +831,24 @@ export function migrateProjectDocument(raw: unknown): DocumentMigrationResult {
   const warnings: ValidationDiagnostic[] = [];
   const cloned = cloneDocumentValue(raw) as Record<string, unknown>;
   let migrated = false;
+
+  const projectLosses = Array.isArray(cloned['losses']) ? cloned['losses'] : [];
+  for (let i = 0; i < projectLosses.length; i++) {
+    if (!isValidLossRootSource(projectLosses[i])) {
+      throw new Error(`Карточка потерь losses[${i}] содержит некорректный источник коренной причины.`);
+    }
+  }
+
+  if (cloned['schemaVersion'] === 2 || cloned['schemaVersion'] === CURRENT_SCHEMA_VERSION) {
+    // Known current envelopes retain every draft value and optional field as-is.
+    // In particular, neither v2 nor v3 inherits the legacy finance defaults.
+    migrated = cloned['schemaVersion'] !== CURRENT_SCHEMA_VERSION;
+    if (migrated) {
+      cloned['schemaVersion'] = CURRENT_SCHEMA_VERSION;
+      for (const sheet of cloned['sheets'] as Record<string, unknown>[]) sheet['schemaVersion'] = CURRENT_SCHEMA_VERSION;
+    }
+    return { document: cloned as unknown as ProjectDocument, migrated, warnings };
+  }
 
   if (cloned['schemaVersion'] !== CURRENT_SCHEMA_VERSION) {
     cloned['schemaVersion'] = CURRENT_SCHEMA_VERSION;
@@ -843,13 +864,7 @@ export function migrateProjectDocument(raw: unknown): DocumentMigrationResult {
     cloned['compareBaselineSheetId'] = null;
   }
 
-  const projectLosses = Array.isArray(cloned['losses']) ? cloned['losses'] : [];
   if (projectLosses !== cloned['losses']) cloned['losses'] = projectLosses;
-  for (let i = 0; i < projectLosses.length; i++) {
-    if (!isValidLossRootSource(projectLosses[i])) {
-      throw new Error(`Карточка потерь losses[${i}] содержит некорректный источник коренной причины.`);
-    }
-  }
 
   if (typeof cloned['version'] !== 'number' || !Number.isFinite(cloned['version'])) {
     cloned['version'] = 1;
@@ -863,7 +878,8 @@ export function migrateProjectDocument(raw: unknown): DocumentMigrationResult {
   const rawSheets = Array.isArray(cloned['sheets']) ? cloned['sheets'] : [];
   const migratedSheets: ProcessSheet[] = [];
   for (let i = 0; i < rawSheets.length; i++) {
-    const res = migrateSheet(rawSheets[i], i, warnings);
+    const res = migrateLegacySheetToV2(rawSheets[i], i, warnings);
+    res.sheet.schemaVersion = CURRENT_SCHEMA_VERSION;
     migratedSheets.push(res.sheet);
     if (res.migrated) {
       migrated = true;

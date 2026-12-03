@@ -29,7 +29,7 @@ describe('public sheet analysis', () => {
     expect(result).toMatchObject({ isValid: true, effectiveValidOutput: 3, outputStatus: 'OK',
       simulatedValidOutput: 3, simulatedRawOutput: 3, simulatedVppSec: 64,
       criticalPathLowerBoundSec: 64, taktStatus: 'WITHIN_TAKT',
-      calculationMetadata: { engineVersion: CURRENT_ENGINE_VERSION, schemaVersion: 2,
+      calculationMetadata: { engineVersion: CURRENT_ENGINE_VERSION, schemaVersion: 3,
         calculatedAt: '2026-11-28T00:00:00Z', isProvisional: true } });
     expect(result.marks.at(-1)!.fact).toBe(3);
     expect(result.finance.revenueRub).toBe(210000);

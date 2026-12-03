@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { assertSupportedDocumentVersions, UnsupportedSchemaVersionError } from '../types/documentVersion';
 import { ApiError } from '../api/client';
-import type { LossCase8D, ProcessSheet, ProjectDocument, SheetAnalysisResult, SyncMetadata } from '../types/domain';
+import { migrateProjectDocument, type LossCase8D, type ProcessSheet, type ProjectDocument, type SheetAnalysisResult, type SyncMetadata } from '../types/domain';
 import { assertOwnership, type ClientRepository, type LossGenerationMap, type OutboxOperation, type OwnerKey, type ProjectMutation, type ProjectSnapshot } from '../storage/indexedDb';
 
 export interface ProjectGateway {
@@ -180,7 +180,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
     };
     const readServerLoss = async (owner: OwnerKey, epoch: number, id: string, lossId: string) => {
       if (!api) throw new Error('Сервер недоступен.');
-      const server = await api.getProject(id);
+      const server = migrateProjectDocument(await api.getProject(id)).document;
       requireCurrent(owner, epoch);
       assertSupportedDocumentVersions(server);
       assertOwnership(owner, server);
@@ -410,7 +410,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
               let responseLoss: LossCase8D | undefined;
               if (op.kind === 'UPDATE_PROJECT') {
                 if (op.expectedServerVersion === null) throw new Error('Сначала создайте проект на сервере.');
-                responseProject = await api.updateProject(clone(project), op.expectedServerVersion, op.idempotencyKey);
+                responseProject = migrateProjectDocument(await api.updateProject(clone(project), op.expectedServerVersion, op.idempotencyKey)).document;
                 assertSupportedDocumentVersions(responseProject);
                 assertOwnership(owner, responseProject);
                 if (responseProject.id !== project.id) throw new Error('Сервер вернул другой проект.');
@@ -574,7 +574,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
         const requestLossOps = lossOperations(requested.outbox.filter(op => op.projectId === id));
         const requestLossGenerations = clone(requested.lossGenerations[id] ?? {});
         const localRevision = revision(local);
-        const server = await api.getProject(id);
+        const server = migrateProjectDocument(await api.getProject(id)).document;
         if (!current(owner, epoch)) return;
         assertSupportedDocumentVersions(server);
         assertOwnership(owner, server);

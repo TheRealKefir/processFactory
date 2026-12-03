@@ -1,5 +1,5 @@
 import { assertSupportedDocumentVersions, UnsupportedSchemaVersionError } from '../types/documentVersion';
-import type { LossCase8D, ProcessSheet, ProjectDocument, SheetAnalysisResult } from '../types/domain';
+import { migrateProjectDocument, type LossCase8D, type ProcessSheet, type ProjectDocument, type SheetAnalysisResult } from '../types/domain';
 import { lossFromDto, lossToDto, projectFromDto, projectToUpdateDto, type AuthSessionDto, type ErrorResponse, type LossDto, type ProjectDto } from './dto';
 import type { AcceptanceCheckDto, CreatedInviteDto, InviteDto, PageOptions, PaginatedDto, ProjectListItemDto,
   ProjectListOptions, Role, RunListOptions, SheetListOptions, ShiftRunDto, ShiftRunSummaryDto, TemplateDto } from './dto';
@@ -121,7 +121,7 @@ export class ApiClient {
     const body: Record<string, unknown> = { name, source: initialDocument ? 'import' : 'empty' };
     if (initialDocument) {
       assertSupportedDocumentVersions(initialDocument);
-      const { syncMetadata: _syncMetadata, ...document } = structuredClone(initialDocument);
+      const { syncMetadata: _syncMetadata, ...document } = migrateProjectDocument(initialDocument).document;
       body.initial_document = document;
     }
     const dto = await this.request<ProjectDto>('/projects', { method: 'POST', body: JSON.stringify(body) });

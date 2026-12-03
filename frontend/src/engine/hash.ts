@@ -103,8 +103,8 @@ function entityProjection(entities: readonly object[], omitted: readonly string[
   });
 }
 
-/** Hashes calculation/resource inputs and versions, excluding presentation and sheet identity. */
-export function computeInputHash(sheet: ProcessSheet): string {
+/** Default: current engine. An explicit historical context verifies old goldens without migrating snapshots. */
+export function computeInputHash(sheet: ProcessSheet, engineVersion: string = CURRENT_ENGINE_VERSION): string {
   const projection = {
     schemaVersion: sheet.schemaVersion,
     groups: entityProjection(sheet.groups, ['x', 'y', 'w', 'h', 'collapsed', 'title', 'code']),
@@ -121,5 +121,5 @@ export function computeInputHash(sheet: ProcessSheet): string {
     finance: sheet.finance,
     testDivZeroMode: sheet.testDivZeroMode,
   };
-  return sha256(canonicalJson({ engineVersion: CURRENT_ENGINE_VERSION, sheet: projection }));
+  return sha256(canonicalJson({ engineVersion, sheet: projection }));
 }

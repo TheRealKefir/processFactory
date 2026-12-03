@@ -61,11 +61,11 @@ describe('API transport', () => {
     const project = createEmptyProject('project', 'team');
     project.syncMetadata = { localRevision: 2, serverVersion: 3, syncState: 'pending', lastSyncedAt: null };
     const dto = projectToUpdateDto(project, 3);
-    expect(dto).toMatchObject({ expected_version: 3, active_sheet_id: 'sheet_1', schema_version: 2 });
+    expect(dto).toMatchObject({ expected_version: 3, active_sheet_id: 'sheet_1', schema_version: 3 });
     expect(dto).not.toHaveProperty('losses');
     expect(dto).not.toHaveProperty('syncMetadata');
     expect(dto.sheets[0]?.shiftConfig).toHaveProperty('timeUnitConfirmed');
-    const restored = projectFromDto({ id: 'project', team_id: 'team', name: 'Проект', template_code: 'custom', schema_version: 2, active_sheet_id: 'sheet_1', compare_baseline_sheet_id: null, version: 4, updated_at: '2026-11-28T00:00:00Z', sheets: project.sheets, losses: [] });
+    const restored = projectFromDto({ id: 'project', team_id: 'team', name: 'Проект', template_code: 'custom', schema_version: 3, active_sheet_id: 'sheet_1', compare_baseline_sheet_id: null, version: 4, updated_at: '2026-11-28T00:00:00Z', sheets: project.sheets, losses: [] });
     expect(restored).toMatchObject({ teamId: 'team', version: 4, activeSheetId: 'sheet_1' });
   });
 });

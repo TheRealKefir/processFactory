@@ -9,6 +9,7 @@ import type {
 } from '../../types/domain';
 import { calculateFinance, calculateNzp } from '../nzpAndFinance';
 import serialFixture from './fixtures/serial_and_branching.fixture.json';
+import { currentFixtureSheet } from './fixtureMigration';
 
 function station(id: string, patch: Partial<NormalizedStation> = {}): NormalizedStation {
   return {
@@ -364,7 +365,7 @@ describe('calculateFinance', () => {
   });
 
   it('accepts the synthetic fixture independently from validator/simulator output', () => {
-    const sheet = JSON.parse(JSON.stringify(serialFixture.inputSheet)) as ProcessSheet;
+    const sheet = currentFixtureSheet(serialFixture.inputSheet as ProcessSheet);
     const normalized = graph([
       station('grp_a', { tableCostRub: 6000, areaSqm: 1.5 }),
       station('grp_merge', { kind: 'assembly', tableCostRub: 6000, equipmentCostRub: 12000, areaSqm: 2 }),

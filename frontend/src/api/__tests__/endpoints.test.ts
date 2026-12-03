@@ -4,7 +4,7 @@ import type { LossCase8D } from '../../types/domain';
 import { createEmptyProject } from '../../data/defaultConfigs';
 const loss: LossCase8D = { id: 'loss', sheetId: 'sheet_1', nodeOrEdgeId: 'node', nodeTitle: 'Узел', mudaType: 'Ожидание', observation: 'Ожидание', whys: [], rootWhyIndex: -1, ishikawa6M: { Люди: '', Оборудование: '', Материалы: '', Методы: '', Среда: '', Измерения: '' }, d3Containment: '', d5Action: '', targetMetric: 'vpp', d8Standardization: '', status: 'draft', version: 3, updatedAt: '2026-11-28T00:00:00Z' };
 const project = createEmptyProject('p', 'team');
-const detail = { id: 'p', team_id: 'team', name: 'Проект', template_code: 'custom', schema_version: 2, active_sheet_id: 'sheet_1', compare_baseline_sheet_id: null, version: 4, updated_at: '2026-11-28T00:00:00Z', sheets: project.sheets, losses: [loss] };
+const detail = { id: 'p', team_id: 'team', name: 'Проект', template_code: 'custom', schema_version: 3, active_sheet_id: 'sheet_1', compare_baseline_sheet_id: null, version: 4, updated_at: '2026-11-28T00:00:00Z', sheets: project.sheets, losses: [loss] };
 const lossDto = { id: loss.id, project_id: 'p', sheet_key: 'sheet_1', node_or_edge_id: 'node', node_title: 'Узел', muda_type: loss.mudaType, observation: loss.observation,
   analysis: { whys: [], rootWhyIndex: -1, ishikawa6M: loss.ishikawa6M, d3Containment: '', d5Action: '', targetMetric: 'vpp', d8Standardization: '' }, status: 'draft', version: 3, updated_at: loss.updatedAt };
 const json = (value: unknown) => new Response(JSON.stringify(value));

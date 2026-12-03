@@ -8,6 +8,7 @@ import { calculateFinance, calculateNzp } from '../nzpAndFinance';
 import { validateAndNormalizeSheet } from '../validator';
 import serialFixture from './fixtures/serial_and_branching.fixture.json';
 import batchFixture from './fixtures/bottleneck_and_batch.fixture.json';
+import { currentFixtureSheet } from './fixtureMigration';
 
 function freezeDeep(value: unknown): void {
   if (value === null || typeof value !== 'object') return;
@@ -88,7 +89,7 @@ describe('engine foundation module integration', () => {
     { name: 'batch and shared logist', input: batchFixture.inputSheet, cp: 560, total: 443100,
       operators: 2, logists: 1, endingWip: 16000 },
   ])('normalizes $name and computes independently budgeted CP and finance', (fixture) => {
-    const sheet = structuredClone(fixture.input) as ProcessSheet;
+    const sheet = currentFixtureSheet(fixture.input as ProcessSheet);
     const before = structuredClone(sheet);
     freezeDeep(sheet);
     const result = runFoundation(sheet, 8, 2);

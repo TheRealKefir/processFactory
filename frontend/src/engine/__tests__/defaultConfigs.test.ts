@@ -15,6 +15,7 @@ import {
 } from '../../data/defaultConfigs';
 import serialAndBranchingFixture from './fixtures/serial_and_branching.fixture.json';
 import bottleneckAndBatchFixture from './fixtures/bottleneck_and_batch.fixture.json';
+import { currentFixtureSheet } from './fixtureMigration';
 
 describe('Task 1: Канонические типы, миграции, фабрики пустых проектов и фикстуры', () => {
   it('миграция JSON работает без браузерных глобальных функций и не меняет исходный документ', () => {
@@ -59,8 +60,8 @@ describe('Task 1: Канонические типы, миграции, фабр�
   });
 
   it('экспортирует канонические версии схемы и ядра', () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(2);
-    expect(CURRENT_ENGINE_VERSION).toBe('2.1.0-provisional');
+    expect(CURRENT_SCHEMA_VERSION).toBe(3);
+    expect(CURRENT_ENGINE_VERSION).toBe('2.2.0-provisional');
   });
 
   it('DEFAULT_SAFETY_VIOLATIONS содержит ровно 8 стандартных пунктов ОТ из §3.5', () => {
@@ -78,12 +79,12 @@ describe('Task 1: Канонические типы, миграции, фабр�
     );
   });
 
-  it('createEmptySheet создаёт лист со схемой v2, неподтверждёнными секундами и раздельными timeValue/timeUnit', () => {
+  it('createEmptySheet создаёт лист со схемой v3, неподтверждёнными секундами и раздельными timeValue/timeUnit', () => {
     const sheet = createEmptySheet('sheet_1', 'Новый лист');
 
     expect(sheet.id).toBe('sheet_1');
     expect(sheet.name).toBe('Новый лист');
-    expect(sheet.schemaVersion).toBe(2);
+    expect(sheet.schemaVersion).toBe(3);
     expect(sheet.shiftConfig.timeUnitConfirmed).toBe(false);
     expect(sheet.safety.violations).toHaveLength(8);
     expect(sheet.finance.costAccountingMode).toBe('normalized_period');
@@ -108,7 +109,7 @@ describe('Task 1: Канонические типы, миграции, фабр�
     expect(project.teamId).toBe('team-1');
     expect(project.name).toBe('Мой процесс');
     expect(project.templateCode).toBe('custom');
-    expect(project.schemaVersion).toBe(2);
+    expect(project.schemaVersion).toBe(3);
     expect(project.sheets).toHaveLength(1);
     expect(project.activeSheetId).toBe(project.sheets[0]?.id);
     expect(project.compareBaselineSheetId).toBeNull();
@@ -128,7 +129,7 @@ describe('Task 1: Канонические типы, миграции, фабр�
     expect(finB.operatorWageRub).not.toBe(99999);
   });
 
-  it('migrateProjectDocument переносит документ v1 в v2, переносит корневой initialWipByEdge и применяет дефолты финансов с предупреждением', () => {
+  it('migrateProjectDocument переносит документ v1 через v2 в v3, переносит корневой initialWipByEdge и применяет legacy дефолты с предупреждением', () => {
     const legacyDoc = {
       id: 'legacy-proj',
       teamId: 'team-1',
@@ -200,9 +201,9 @@ describe('Task 1: Канонические типы, миграции, фабр�
 
     const result = migrateProjectDocument(legacyDoc);
     expect(result.migrated).toBe(true);
-    expect(result.document.schemaVersion).toBe(2);
+    expect(result.document.schemaVersion).toBe(3);
     const sheet = result.document.sheets[0] as ProcessSheet & { initialWipByEdge?: unknown };
-    expect(sheet.schemaVersion).toBe(2);
+    expect(sheet.schemaVersion).toBe(3);
     expect(sheet.shiftConfig.initialWipByEdge).toEqual({ e1: 2 });
     expect('initialWipByEdge' in sheet).toBe(false);
     expect(sheet.finance.costPeriod).toBe('shift');
@@ -243,14 +244,20 @@ describe('Task 1: Канонические типы, миграции, фабр�
     expect(() => migrateProjectDocument({ ...project, losses: [loss] })).toThrow(/losses\[0\]/);
   });
 
-  it('синтетические фикстуры соответствуют схеме v2 и версии ядра', () => {
+  it('сохраняет исходные v2/engine2.1 фикстуры, мигрируя только копию для current engine', () => {
     for (const fixture of [serialAndBranchingFixture, bottleneckAndBatchFixture]) {
       expect(fixture.schemaVersion).toBe(2);
-      expect(fixture.engineVersion).toBe(CURRENT_ENGINE_VERSION);
+      expect(fixture.engineVersion).toBe('2.1.0-provisional');
       expect(fixture.status).toBe('PROVISIONAL_HYPOTHESIS');
       expect(fixture.inputSheet.schemaVersion).toBe(2);
       expect(fixture.inputSheet.nodes.length).toBeGreaterThan(0);
       expect(fixture.inputSheet.edges.length).toBeGreaterThan(0);
+      const before = structuredClone(fixture);
+      const current = currentFixtureSheet(fixture.inputSheet as ProcessSheet);
+      expect(current.schemaVersion).toBe(3);
+      expect(current.nodes).toEqual(fixture.inputSheet.nodes);
+      expect(current.nodes).not.toBe(fixture.inputSheet.nodes);
+      expect(fixture).toEqual(before);
     }
   });
 });

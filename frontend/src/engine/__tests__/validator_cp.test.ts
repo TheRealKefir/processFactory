@@ -4,11 +4,12 @@ import { createEmptySheet } from '../../data/defaultConfigs';
 import type { DiagnosticCode, ProcessNode, ProcessSheet, WorkstationGroup } from '../../types/domain';
 import serialFixture from './fixtures/serial_and_branching.fixture.json';
 import batchFixture from './fixtures/bottleneck_and_batch.fixture.json';
+import { currentFixtureSheet } from './fixtureMigration';
 import { validateAndNormalizeSheet } from '../validator';
 import { computeCriticalPathLowerBound } from '../criticalPath';
 
 function fixture(): ProcessSheet {
-  return structuredClone(serialFixture.inputSheet) as ProcessSheet;
+  return currentFixtureSheet(serialFixture.inputSheet as ProcessSheet);
 }
 
 function node(sheet: ProcessSheet, id: string): ProcessNode {
@@ -379,7 +380,7 @@ describe('manual marks validation', () => {
 
 describe('computeCriticalPathLowerBound', () => {
   it.each([[serialFixture, 148], [batchFixture, 560]] as const)('matches hand checked fixture $0.fixtureId', (data, expected) => {
-    const result = validateAndNormalizeSheet(structuredClone(data.inputSheet) as ProcessSheet);
+    const result = validateAndNormalizeSheet(currentFixtureSheet(data.inputSheet as ProcessSheet));
     expect(result.isValid).toBe(true);
     expect(computeCriticalPathLowerBound(result.normalizedGraph).criticalPathLowerBoundSec).toBe(expected);
   });

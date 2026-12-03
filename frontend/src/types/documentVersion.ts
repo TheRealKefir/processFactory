@@ -1,6 +1,5 @@
-const SUPPORTED_ROOT_VERSIONS: readonly number[] = [1, 2];
+const SUPPORTED_ROOT_VERSIONS: readonly number[] = [1, 2, 3];
 const LEGACY_SHEET_VERSIONS: readonly number[] = [1];
-const CURRENT_SHEET_VERSIONS: readonly number[] = [2];
 
 /** Unsupported input versions must never be relabelled by document migration. */
 export class UnsupportedSchemaVersionError extends Error {
@@ -46,12 +45,15 @@ export function assertSupportedDocumentVersions(raw: unknown): void {
     throw new TypeError('Некорректный формат документа проекта: sheets должен быть массивом.');
   }
   const legacy = rootVersion === 1;
-  const supportedSheetVersions = legacy ? LEGACY_SHEET_VERSIONS : CURRENT_SHEET_VERSIONS;
+  const supportedSheetVersions = legacy ? LEGACY_SHEET_VERSIONS : [rootVersion];
   for (let index = 0; index < sheets.length; index++) {
     const sheet: unknown = sheets[index];
     if (!isRecord(sheet)) {
       throw new TypeError(`Лист с индексом ${index} имеет некорректную структуру.`);
     }
     checkedVersion(sheet['schemaVersion'], `sheets[${index}].schemaVersion`, supportedSheetVersions, legacy);
+    if (rootVersion < 3 && Object.hasOwn(sheet, 'hierarchy')) {
+      throw new TypeError(`Поле sheets[${index}].hierarchy допустимо только в схеме 3.`);
+    }
   }
 }

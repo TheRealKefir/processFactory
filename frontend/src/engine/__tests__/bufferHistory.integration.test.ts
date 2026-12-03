@@ -13,6 +13,7 @@ import { runDiscreteSimulation } from '../simulator';
 import { validateAndNormalizeSheet } from '../validator';
 import serialFixture from './fixtures/serial_and_branching.fixture.json';
 import batchFixture from './fixtures/bottleneck_and_batch.fixture.json';
+import { currentFixtureSheet } from './fixtureMigration';
 
 function node(id: string, duration: number, extra: Partial<ProcessNode> = {}): ProcessNode {
   return { id, title: id, kind: 'operation', x: 0, y: 0, timeValue: duration,
@@ -56,9 +57,9 @@ describe('DES buffer history integration', () => {
     { name: 'serial and branching', fixture: serialFixture, expected: '1ad41063c6e11897d1d039c6e79a98843601bb0b7740c62986db5efed6184876' },
     { name: 'bottleneck and batch', fixture: batchFixture, expected: 'cba9ff3e5943704268a87f8fda9341a0ae7134460e44a6f4b8f8be3b312ecf12' },
   ])('preserves the complete 2.0 numeric baseline for $name', ({ fixture, expected }) => {
-    const { calculationMetadata: _metadata, ...baseline } = analyzeSheet(structuredClone(fixture.inputSheet) as ProcessSheet);
+    const { calculationMetadata: _metadata, ...baseline } = analyzeSheet(currentFixtureSheet(fixture.inputSheet as ProcessSheet));
     expect(digest({ ...baseline, simulation: baseline.simulation ? withoutHistory(baseline.simulation) : null })).toBe(expected);
-    expect(_metadata.engineVersion).toBe('2.1.0-provisional');
+    expect(_metadata).toMatchObject({ engineVersion: '2.2.0-provisional', schemaVersion: 3 });
   });
   it('records post-mutation edge states without changing the baseline trace or aggregates', () => {
     const sheet = model();

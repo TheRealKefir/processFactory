@@ -124,7 +124,7 @@ describe('independent API session and wire regressions', () => {
     const client = new ApiClient({ fetch: async (url, init) => {
       requests.push({ path: String(url), init });
       if (!returned) { returned = true; return json(loss); }
-      const detail: ProjectDto = { id: 'p', team_id: 't', name: 'Проект', template_code: 'custom', schema_version: 2,
+      const detail: ProjectDto = { id: 'p', team_id: 't', name: 'Проект', template_code: 'custom', schema_version: 3,
         active_sheet_id: 'sheet_1', compare_baseline_sheet_id: null, version: 4, updated_at: loss.updated_at,
         sheets: project.sheets, losses: project.losses };
       return json(detail);
