@@ -48,6 +48,7 @@ function fillOptimizationLoss(props: MetricsViewProps) {
   fireEvent.click(screen.getByRole('button', { name: 'К действию 8D' }));
   fireEvent.change(screen.getByLabelText('D5–D6. Одно действие на смену'), { target: { value: 'Передавать по одной детали' } });
   fireEvent.change(screen.getByLabelText('Связанная оптимизация'), { target: { value: 'pei_batch_1' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Подтверждаю технологическую выполнимость связанной оптимизации' }));
 }
 function expectOptimized(target: ProcessSheet | undefined, source: ProcessSheet, newSheet: boolean) {
   expect(target).toBeDefined();
@@ -393,7 +394,7 @@ describe('Metrics product workflows', () => {
     props.onEdit = vi.fn(async update => { await gate; update(props.sheet); });
     const view = render(<MetricsView {...props} />);
     fireEvent.click(screen.getByLabelText(/Подтверждаю: время в секундах/));
-    fireEvent.click(screen.getByRole('tab', { name: 'Производственный анализ и НЗП' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Прогон смены и НЗП' }));
     fireEvent.change(screen.getByLabelText('Источник отметок'), { target: { value: 'manual' } });
     fireEvent.click(screen.getByRole('button', { name: 'Запасы (НЗП)' }));
     fireEvent.change(screen.getByLabelText('Название позиции Деталь'), { target: { value: 'Комплектующий винт' } });
@@ -445,7 +446,7 @@ describe('Metrics product workflows', () => {
     const props = lossSetup(); const other = { ...structuredClone(props.sheet), id: 'other', name: 'Другая смена' };
     props.project.sheets.push(other);
     const view = render(<MetricsView {...props} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Потери и 8D' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Потери · 5 почему · Исикава · 8D' }));
     fireEvent.click(screen.getByRole('button', { name: /Первое наблюдение/ }));
     fireEvent.change(screen.getByLabelText('Наблюдение'), { target: { value: 'Уточнённое первое наблюдение' } });
     fireEvent.click(screen.getByRole('button', { name: /Второе наблюдение/ }));
@@ -467,6 +468,7 @@ describe('Metrics product workflows', () => {
     render(<LossesPanel {...props} onOptimize={vi.fn()} onStatus={vi.fn()} />);
     fireEvent.click(screen.getByLabelText('Все листы'));
     fireEvent.click(screen.getByRole('button', { name: /Первое наблюдение/ }));
+    fireEvent.click(screen.getByRole('button', { name: '3. Действие 8D' }));
     const apply = screen.getByRole('button', { name: 'Применить к этой схеме' });
     const experiment = screen.getByRole('button', { name: 'Создать новый лист (эксперимент)' });
     expect((apply as HTMLButtonElement).disabled).toBe(true);
@@ -513,11 +515,11 @@ describe('Metrics product workflows', () => {
   });
   it('retains a new 8D draft when switching metrics tabs and saves the inherited observation', () => {
     const props = setup(); render(<MetricsView {...props} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Потери и 8D' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Потери · 5 почему · Исикава · 8D' }));
     fireEvent.change(screen.getByLabelText('Объект схемы'), { target: { value: props.sheet.nodes[1]!.id } });
     fireEvent.change(screen.getByLabelText('Наблюдение'), { target: { value: 'Очередь перед станцией' } });
-    fireEvent.click(screen.getByRole('tab', { name: 'Инфостенд' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Потери и 8D' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Сводка, БКИЗП и сравнение смен' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Потери · 5 почему · Исикава · 8D' }));
     expect((screen.getByLabelText('Наблюдение') as HTMLTextAreaElement).value).toBe('Очередь перед станцией');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить черновик' }));
     expect(props.onSaveLoss).toHaveBeenCalledWith(expect.objectContaining({ observation: 'Очередь перед станцией', rootWhyIndex: -1, status: 'draft' }));
@@ -527,7 +529,7 @@ describe('Metrics product workflows', () => {
       { id: 'part', name: 'Деталь', priceRub: 10, qtyStart: 0, qtyEnd: 2, isFastener: false },
       { id: 'screw', name: 'Винт', priceRub: 1, qtyStart: 0, qtyEnd: 600, isFastener: true },
     ]; props.analysis = analyzeSheet(props.sheet); render(<MetricsView {...props} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Производственный анализ и НЗП' })); fireEvent.click(screen.getByRole('button', { name: 'Запасы (НЗП)' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Прогон смены и НЗП' })); fireEvent.click(screen.getByRole('button', { name: 'Запасы (НЗП)' }));
     expect(screen.getByText('Итого: 2 шт · 20 ₽')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: 'Бланк НЗП' })).getByText('Метизы · не входит')).toBeTruthy();
   });

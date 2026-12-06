@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+import 'fake-indexeddb/auto';
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, within, waitFor, act } from '@testing-library/react';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { App } from '../App';
+import { createEmptyProject, createEmptySheet } from '../data/defaultConfigs';
+import { hierarchyFixture } from '../features/editor/hierarchyFixture.testUtils';
+import { createClientStores } from '../store/clientStores';
+import type { ClientStores } from './types';
+const opened:ClientStores[]=[];
+beforeAll(()=>{HTMLDialogElement.prototype.showModal=function(){this.open=true;};HTMLDialogElement.prototype.close=function(){this.open=false;};});
+afterEach(()=>{cleanup();opened.splice(0).forEach(s=>s.close());vi.restoreAllMocks();history.replaceState(null,'','/');localStorage.clear();});
+async function setup(flat=false){const stores=await createClientStores({databaseName:`h4-ui-${crypto.randomUUID()}`});opened.push(stores);await stores.useAuthStore.getState().enterGuest();const p=createEmptyProject('project','guest');p.sheets=[hierarchyFixture()];if(flat){delete p.sheets[0]!.hierarchy;p.sheets.push(createEmptySheet('other','Другой лист'));}p.activeSheetId='sheet';await stores.useProjectStore.getState().openProject(p);history.replaceState(null,'','/#project=project&sheet=sheet&view=editor');const reload=vi.fn();render(<App stores={stores} onReloadSafetyChange={reload}/>);await screen.findByRole('region',{name:'Холст процесса'},{timeout:10000});fireEvent.click(screen.getByRole('button',{name:/^Объекты/}));return{stores,reload};}
+it('persists one hierarchy intent and undo after the durable result with no writes from navigation',async()=>{
+ const {stores}=await setup();const before=await stores.repository.loadOwner('guest');
+ fireEvent.click(screen.getByRole('button',{name:'Открыть процесс Процесс'}));
+ expect(history.state.pfHierarchy.entry.focus).toEqual({kind:'container',containerId:'p'});
+ expect(await stores.repository.loadOwner('guest')).toEqual(before);
+ fireEvent.click(screen.getByLabelText(/Структура текущего уровня/));fireEvent.click(screen.getByRole('button',{name:'Переименовать'}));
+ fireEvent.change(screen.getByLabelText('Название процесса'),{target:{value:'Новый процесс'}});fireEvent.click(screen.getByRole('button',{name:'Применить'}));
+ await waitFor(()=>expect(stores.useProjectStore.getState().projects.project!.sheets[0]!.hierarchy!.containers[0]!.title).toBe('Новый процесс'));
+ expect(stores.useProjectStore.getState().projects.project!.syncMetadata!.localRevision).toBe(before.projects[0]!.syncMetadata!.localRevision+1);
+ await waitFor(()=>expect(Object.values(stores.useProjectStore.getState().historyBySheetId)[0]?.undo).toHaveLength(1));
+ await act(()=>stores.useProjectStore.getState().undo('project','sheet'));
+ expect(stores.useProjectStore.getState().projects.project!.sheets[0]!.hierarchy!.containers[0]!.title).toBe('Процесс');
+});
+it('routes App delete to the same exact cascade dialog and keeps a closed dirty draft unsafe for reload',async()=>{
+ const {stores,reload}=await setup();const before=await stores.repository.loadOwner('guest');
+ fireEvent.click(screen.getByRole('button',{name:'РМ · Новый стол · b'}));
+ fireEvent.click(screen.getByText('Действия',{exact:true}));
+ fireEvent.click(screen.getByRole('button',{name:'Удалить выбранное'}));
+ expect(screen.getByRole('dialog',{name:'Удалить производственные объекты'})).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'Отмена'}));
+ expect(await stores.repository.loadOwner('guest')).toEqual(before);
+ fireEvent.click(screen.getByLabelText(/Структура текущего уровня/));fireEvent.click(screen.getByRole('button',{name:'Создать контейнер процесса'}));
+ fireEvent.change(screen.getByLabelText('Название процесса'),{target:{value:'Черновик'}});
+ fireEvent.click(screen.getByRole('button',{name:'Отмена'}));
+ await waitFor(()=>expect(reload).toHaveBeenLastCalledWith(false));
+ fireEvent.click(screen.getByLabelText(/Структура текущего уровня/));fireEvent.click(screen.getByRole('button',{name:'Восстановить незавершённый ввод'}));expect(screen.getByLabelText('Название процесса')).toHaveValue('Черновик');
+ fireEvent.click(screen.getByRole('button',{name:'Сбросить ввод'}));await waitFor(()=>expect(reload).toHaveBeenLastCalledWith(true));
+});
+it('restores a flat-sheet selection while leaving its dirty Inspector draft unmounted until explicitly opened',async()=>{
+ const {stores,reload}=await setup(true),title=stores.useProjectStore.getState().projects.project!.sheets[0]!.name;
+ const select=()=>screen.getByRole('button',{name:'РМ · Новый стол · a'});
+ fireEvent.click(select());const field=screen.getByLabelText('Измеренный цикл, с');
+ fireEvent.change(field,{target:{value:'-'}});fireEvent.blur(field);
+ fireEvent.click(screen.getByRole('tab',{name:'Другой лист'}));
+ await waitFor(()=>expect(screen.queryByLabelText('Измеренный цикл, с')).toBeNull());
+ fireEvent.click(screen.getByRole('tab',{name:title}));await screen.findByRole('region',{name:'Холст процесса'});fireEvent.click(screen.getByRole('button',{name:/^Объекты/}));
+ await waitFor(()=>expect(select()).toHaveAttribute('aria-pressed','true'));
+ expect(screen.queryByLabelText('Измеренный цикл, с')).toBeNull();expect(reload).toHaveBeenLastCalledWith(false);
+ fireEvent.click(screen.getByText('Действия',{exact:true}));fireEvent.click(screen.getByRole('button',{name:'Свойства выбранного объекта'}));
+ expect(screen.getByLabelText('Измеренный цикл, с')).toHaveValue('-');expect(reload).toHaveBeenLastCalledWith(false);
+});
+it('traverses from a different route to a legacy editor entry without reviving its cached nested focus',async()=>{
+ const {stores}=await setup(),before=await stores.repository.loadOwner('guest');
+ fireEvent.click(screen.getByRole('button',{name:'Открыть процесс Процесс'}));
+ fireEvent.click(within(screen.getByRole('navigation',{name:'Главное меню'})).getByRole('button',{name:'Метрики'}));
+ await waitFor(()=>expect(screen.queryByRole('region',{name:'Холст процесса'})).toBeNull());
+ act(()=>{history.replaceState({pfNavigationIndex:0},'','/#project=project&sheet=sheet&view=editor');window.dispatchEvent(new PopStateEvent('popstate'));});
+ await screen.findByRole('region',{name:'Холст процесса'},{timeout:10000});fireEvent.click(screen.getByRole('button',{name:/^Объекты/}));expect(screen.getByRole('button',{name:'Открыть процесс Процесс'})).toBeTruthy();
+ expect(screen.queryByRole('button',{name:'На уровень выше'})).toBeNull();expect(await stores.repository.loadOwner('guest')).toEqual(before);
+});
+it('restores the last selection and viewport of the exact editor entry after Analysis and browser Back',async()=>{
+ const {stores}=await setup(),before=await stores.repository.loadOwner('guest');
+ fireEvent.click(screen.getByRole('button',{name:'Открыть процесс Процесс'}));
+ fireEvent.click(screen.getByRole('button',{name:'РМ · Новый стол · a'}));
+ fireEvent.click(screen.getByRole('button',{name:'Увеличить масштаб'}));
+ fireEvent.click(within(screen.getByRole('navigation',{name:'Главное меню'})).getByRole('button',{name:'Метрики'}));
+ await waitFor(()=>expect(screen.queryByRole('region',{name:'Холст процесса'})).toBeNull());
+ act(()=>history.back());
+ await screen.findByRole('region',{name:'Холст процесса'},{timeout:10000});fireEvent.click(screen.getByRole('button',{name:/^Объекты/}));const selected=screen.getByRole('button',{name:'РМ · Новый стол · a'});
+ await waitFor(()=>expect(selected).toHaveAttribute('aria-pressed','true'));
+ expect(document.querySelector('.process-canvas > g')?.getAttribute('transform')).toContain('scale(1.1)');
+ expect(history.state.pfHierarchy.entry.selection).toEqual(['a']);expect(history.state.pfHierarchy.entry.viewport.scale).toBe(1.1);
+ expect(await stores.repository.loadOwner('guest')).toEqual(before);
+});
+it('keeps H presentation on the accepted entry while a dirty problem guards browser Back',async()=>{
+ const {stores}=await setup(),before=await stores.repository.loadOwner('guest');
+ fireEvent.click(screen.getByRole('button',{name:'Открыть процесс Процесс'}));
+ fireEvent.click(screen.getByRole('button',{name:'РМ · Новый стол · a'}));
+ fireEvent.click(screen.getByRole('button',{name:'Увеличить масштаб'}));
+ fireEvent.click(screen.getByText(/Проблемы ·/));fireEvent.click(screen.getByRole('button',{name:'Зафиксировать проблему'}));
+ fireEvent.change(screen.getByLabelText('Наблюдение'),{target:{value:'Незавершённая запись'}});
+ const index=history.state.pfNavigationIndex;
+ act(()=>history.back());await screen.findByRole('region',{name:'Несохранённая проблема'});
+ await waitFor(()=>expect(history.state.pfNavigationIndex).toBe(index));
+ expect(history.state.pfHierarchy.entry.focus).toEqual({kind:'container',containerId:'p'});
+ expect(history.state.pfHierarchy.entry.selection).toEqual(['a']);expect(history.state.pfHierarchy.entry.viewport.scale).toBe(1.1);
+ fireEvent.click(screen.getByRole('button',{name:'Продолжить ввод'}));
+ expect(screen.getByLabelText('Наблюдение')).toHaveValue('Незавершённая запись');
+ act(()=>history.back());await screen.findByRole('region',{name:'Несохранённая проблема'});
+ fireEvent.click(screen.getByRole('button',{name:'Сбросить и перейти'}));
+ await waitFor(()=>expect(history.state.pfHierarchy.entry.focus).toEqual({kind:'sheet'}));fireEvent.click(screen.getByRole('button',{name:/^Объекты/}));expect(screen.getByRole('button',{name:'Открыть процесс Процесс'})).toBeTruthy();
+ expect(history.state.pfHierarchy.entry.focus).toEqual({kind:'sheet'});
+ expect(history.state.pfHierarchy.entry.selection).toEqual(['p']);expect(history.state.pfHierarchy.entry.viewport.scale).toBe(1);
+ expect(await stores.repository.loadOwner('guest')).toEqual(before);
+});

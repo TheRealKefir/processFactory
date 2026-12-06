@@ -44,9 +44,9 @@ async function setup(target: 'sheet' | 'project') {
   render(<App stores={stores} onDraftValidityChange={validity} onReloadSafetyChange={safety} />);
   await screen.findByRole('region', { name: 'Холст процесса' }, { timeout: 10000 });
   const switchTo = async (destination: 'A' | 'B') => {
-    if (target === 'sheet') fireEvent.click(screen.getByRole('tab', { name: `Лист ${destination}` }));
+    if (target === 'sheet') fireEvent.click(screen.getByRole('tab',{name:`Лист ${destination}`}));
     else {
-      fireEvent.click(within(screen.getByRole('navigation', { name: 'Главное меню' })).getByRole('button', { name: 'Мои проекты' }));
+      fireEvent.click(within(screen.getByRole('navigation',{name:'Главное меню'})).getByRole('button',{name:'Мои проекты'}));
       fireEvent.click(await screen.findByRole('button', { name: `Проект ${destination}` }));
     }
     await screen.findByRole('region', { name: 'Холст процесса' }, { timeout: 10000 });
@@ -54,11 +54,12 @@ async function setup(target: 'sheet' | 'project') {
     await act(async () => {});
   };
   const selectOperation = () => {
-    const palette = screen.getByRole('complementary', { name: 'Каталог элементов' });
+    if(screen.getByRole('button',{name:/^Объекты/}).getAttribute('aria-expanded')!=='true')fireEvent.click(screen.getByRole('button',{name:/^Объекты/}));
+    const palette = screen.getByRole('complementary', { name: 'Навигатор редактора' });
     fireEvent.click(within(palette).getByRole('button', { name: 'Рабочее место 1' }));
   };
   const snapshotButton = () => {
-    const menu = within(screen.getByRole('navigation', { name: 'Главное меню' })).getByText('Файл');
+    const menu = within(screen.getByRole('navigation',{name:'Главное меню'})).getByText('Файл',{exact:true});
     fireEvent.click(menu);
     return screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить снимок локально' });
   };

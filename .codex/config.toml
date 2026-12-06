@@ -1,0 +1,6 @@
+# Project-local workforce. Agent models and permissions inherit from the session.
+# Compact between turns once 80% of the context window is used.
+model_post_turn_compact_threshold_percent = 50
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 7

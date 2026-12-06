@@ -141,6 +141,9 @@ describe('numeric draft persistence', () => {
     fireEvent.change(field, { target: { value: '-' } });
     await act(async () => pending.resolve());
     expect(field.value).toBe('-');
+    expect(field.getAttribute('aria-invalid')).toBe('false');
+    expect(report).toHaveBeenLastCalledWith(expect.any(String), true);
+    fireEvent.blur(field);
     expect(field.getAttribute('aria-invalid')).toBe('true');
     expect(report).toHaveBeenLastCalledWith(expect.any(String), true);
   });

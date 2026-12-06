@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { assertSupportedDocumentVersions } from '../types/documentVersion';
-import { migrateProjectDocument, type LossCase8D, type ProcessSheet, type ProjectDocument } from '../types/domain';
+import { CURRENT_SCHEMA_VERSION, migrateProjectDocument, type LossCase8D, type ProcessSheet, type ProjectDocument } from '../types/domain';
+import { validateHierarchy } from '../hierarchy/validation';
 
 export type OwnerKey = 'guest' | `user:${string}:${string}`;
 export function userOwnerKey(teamId: string, userId: string): OwnerKey {
@@ -55,6 +56,27 @@ function upgradeProjectRecord(owner: OwnerKey, record: ProjectRecord) {
   if (record.id !== record.document.id) throw new Error('Идентификатор локального проекта не совпадает с ключом.');
   const upgraded = migrateProjectDocument(record.document);
   return { record: { ...record, document: upgraded.document }, migrated: upgraded.migrated };
+}
+
+export class StaleSnapshotError extends Error {
+  readonly code = 'STALE_SNAPSHOT';
+  constructor() {
+    super('Лист или сеанс изменился перед сохранением снимка. Повторите сохранение.');
+    this.name = 'StaleSnapshotError';
+  }
+}
+
+// Compare the whole sheet, including H and presentation. Object.is preserves invalid drafts;
+// JSON serialization would wrongly consider NaN equal to null and omit undefined properties.
+/** Compares complete durable values without JSON coercion or object-key ordering. */
+export function sameSnapshotValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object'
+    || Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false;
+  if (Array.isArray(left) && Array.isArray(right) && left.length !== right.length) return false;
+  const keys = Object.keys(left), otherKeys = Object.keys(right);
+  return keys.length === otherKeys.length && keys.every(key => Object.hasOwn(right, key)
+    && sameSnapshotValue((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]));
 }
 
 /** Все доменные записи имеют составной ключ владельца; токены сюда не передаются. */
@@ -117,14 +139,22 @@ export class ClientRepository {
       throw error;
     }
   }
-  async putDraftRun(owner: OwnerKey, run: DraftRun): Promise<void> {
+  async putDraftRun(owner: OwnerKey, run: DraftRun, expectedLocalRevision: number, isCurrent = () => true): Promise<void> {
+    const submitted = structuredClone(run);
     const tx = this.db.transaction(['projects', 'draftRuns'], 'readwrite');
     try {
-      const project = await tx.objectStore('projects').get([owner, run.projectId]);
+      const project = await tx.objectStore('projects').get([owner, submitted.projectId]);
       if (!project) throw new Error('Проект не найден в локальном хранилище.');
-      assertSupportedDocumentVersions(project.document);
-      assertSupportedDocumentVersions({ schemaVersion: project.document.schemaVersion, sheets: [run.inputSnapshot] });
-      await tx.objectStore('draftRuns').put({ ownerKey: owner, id: run.id, run });
+      const document = migrateProjectDocument(project.document).document;
+      assertOwnership(owner, document);
+      assertSupportedDocumentVersions({ schemaVersion: document.schemaVersion, sheets: [submitted.inputSnapshot] });
+      const sheet = document.sheets.find(item => item.id === submitted.sheetId);
+      if (!isCurrent() || !Number.isSafeInteger(expectedLocalRevision) || expectedLocalRevision < 0
+        || (document.syncMetadata?.localRevision ?? 0) !== expectedLocalRevision
+        || project.document.schemaVersion !== CURRENT_SCHEMA_VERSION || !sheet
+        || submitted.inputSnapshot.id !== submitted.sheetId || document.sheets.some(item => !validateHierarchy(item).isValid)
+        || !sameSnapshotValue(sheet, submitted.inputSnapshot)) throw new StaleSnapshotError();
+      await tx.objectStore('draftRuns').put({ ownerKey: owner, id: submitted.id, run: submitted });
       await tx.done;
     } catch (error) {
       try { tx.abort(); } catch { /* Транзакция могла уже завершиться. */ }

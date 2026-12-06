@@ -43,7 +43,7 @@ describe('Inspector interactions', () => {
   it('creates a map problem on an edge without leaving the editor', () => {
     const { props } = setup(); props.selected = props.sheet.edges[0]!.id;
     render(<Inspector {...props} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Зафиксировать проблему' }));
+    fireEvent.click(screen.getByText(/Проблемы ·/));fireEvent.click(screen.getByRole('button', { name: 'Зафиксировать проблему' }));
     expect(props.onLoss).toHaveBeenCalledExactlyOnceWith(props.selected);
   });
   it('asks for one selected object before creating a problem', () => {

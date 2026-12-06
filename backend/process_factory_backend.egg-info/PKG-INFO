@@ -1,0 +1,22 @@
+Metadata-Version: 2.4
+Name: process-factory-backend
+Version: 2.0.0a0
+Summary: Backend REST API for Process Factory Digital Twin
+Requires-Python: <3.14,>=3.12
+Requires-Dist: alembic>=1.20.1
+Requires-Dist: argon2-cffi>=25.1.0
+Requires-Dist: fastapi>=0.165.0
+Requires-Dist: psycopg[binary,pool]>=3.3.9
+Requires-Dist: pydantic>=2.14.4
+Requires-Dist: pydantic-settings>=2.16.3
+Requires-Dist: PyJWT>=2.15.1
+Requires-Dist: structlog>=26.1.0
+Requires-Dist: sqlalchemy<2.1,>=2.0.31
+Requires-Dist: uvicorn[standard]>=0.30.0
+Provides-Extra: dev
+Requires-Dist: asgi-lifespan>=2.1.0; extra == "dev"
+Requires-Dist: httpx>=0.28.1; extra == "dev"
+Requires-Dist: mypy>=2.4.1; extra == "dev"
+Requires-Dist: pytest>=9.2.0; extra == "dev"
+Requires-Dist: pytest-asyncio>=1.5.0; extra == "dev"
+Requires-Dist: ruff>=0.17.4; extra == "dev"

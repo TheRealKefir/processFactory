@@ -73,7 +73,7 @@ async function setup(options: { mixed?: boolean; absent?: boolean; count?: numbe
 const card = (id = 'loss0') => screen.getByRole('region', { name: `Конфликт карточки ${id}` });
 async function load(id = 'loss0') {
   fireEvent.click(within(card(id)).getByRole('button', { name: /Загрузить|Обновить/ }));
-  await within(card(id)).findByRole('region', { name: 'Версия на сервере' });
+  await within(card(id)).findByRole('region', { name: 'Серверная версия' });
   await waitFor(() => expect(within(card(id)).getByRole<HTMLButtonElement>('button', { name: 'Обновить серверную карточку' }).disabled).toBe(false));
 }
 async function choose(label: string, id = 'loss0') {
@@ -82,6 +82,28 @@ async function choose(label: string, id = 'loss0') {
   await waitFor(() => expect(screen.queryByRole('region', { name: `Конфликт карточки ${id}` })).toBeNull());
 }
 describe('per-card sync conflict UI with durable stores', () => {
+  it('exports the local document before any conflict choice without exporting sync metadata', async () => {
+    const { stores } = await setup();
+    let exported: Blob | undefined;
+    const createObjectURL = vi.fn((blob: Blob) => { exported = blob; return 'blob:local-copy'; });
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      const before = await stores.repository.loadOwner(userOwnerKey('t', 'u'));
+      fireEvent.click(screen.getByRole('button', { name: 'Экспортировать локальную версию' }));
+      expect(exported).toBeInstanceOf(Blob);
+      const text = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsText(exported!);
+      });
+      const document = JSON.parse(text);
+      expect(document.losses[0].observation).toBe('Моя loss0');
+      expect(document).not.toHaveProperty('syncMetadata');
+      expect(click).toHaveBeenCalledOnce();
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:local-copy');
+      expect(await stores.repository.loadOwner(userOwnerKey('t', 'u'))).toEqual(before);
+    } finally { vi.unstubAllGlobals(); }
+  });
   it('opens the per-card dialog from the workspace status without offering graph replacement', async () => {
     await setup({ app: true });
     expect(screen.getByRole('dialog', { name: 'Синхронизация и сохранение' })).toBeTruthy();
@@ -93,8 +115,8 @@ describe('per-card sync conflict UI with durable stores', () => {
     expect(screen.queryByRole('region', { name: 'Конфликт графа и параметров' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Создать копию листа' })).toBeNull();
     await load();
-    expect(within(card()).getByRole('region', { name: 'Версия на устройстве' }).textContent).toContain('Моя loss0');
-    expect(within(card()).getByRole('region', { name: 'Версия на сервере' }).textContent).toContain('Серверная loss0');
+    expect(within(card()).getByRole('region', { name: 'Локальная версия' }).textContent).toContain('Моя loss0');
+    expect(within(card()).getByRole('region', { name: 'Серверная версия' }).textContent).toContain('Серверная loss0');
     const graph = structuredClone(stores.useProjectStore.getState().projects.p!.sheets);
     await choose('Заменить серверную моей');
     expect(stores.useProjectStore.getState().outbox[0]).toMatchObject({ kind: 'SAVE_LOSS', status: 'pending', expectedServerVersion: 8 });
@@ -140,7 +162,7 @@ describe('per-card sync conflict UI with durable stores', () => {
     expect(await within(card()).findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('изменилась'));
     expect(stores.useProjectStore.getState().projects.p!.losses[0]!.observation).toBe('Моя loss0');
     expect(within(card()).getByRole<HTMLButtonElement>('button', { name: 'Заменить серверную моей' }).disabled).toBe(true);
-    await load(); expect(within(card()).getByRole('region', { name: 'Версия на сервере' }).textContent).toContain('Новая серверная');
+    await load(); expect(within(card()).getByRole('region', { name: 'Серверная версия' }).textContent).toContain('Новая серверная');
   });
   it('blocks duplicate confirmation and dialog close while the fresh server read is pending', async () => {
     const { setBeforeRead, reads, onClose, stores } = await setup(); await load();
@@ -171,7 +193,7 @@ describe('per-card sync conflict UI with durable stores', () => {
   it('requires a new preview after a local card edit and exposes its current text', async () => {
     const { stores } = await setup(); await load();
     await act(async () => { await stores.useProjectStore.getState().saveLoss('p', { ...stores.useProjectStore.getState().projects.p!.losses[0]!, observation: 'Новый локальный текст' }); });
-    expect(within(card()).getByRole('region', { name: 'Версия на устройстве' }).textContent).toContain('Новый локальный текст');
+    expect(within(card()).getByRole('region', { name: 'Локальная версия' }).textContent).toContain('Новый локальный текст');
     expect(within(card()).getByRole<HTMLButtonElement>('button', { name: 'Принять серверную карточку' }).disabled).toBe(true);
   });
   it('clears the loaded preview when the project context changes', async () => {
@@ -180,7 +202,7 @@ describe('per-card sync conflict UI with durable stores', () => {
     view.rerender(<LossConflictDialog stores={stores} projectId="other" onClose={onClose} />);
     expect(screen.queryByText('Серверная loss0')).toBeNull();
     view.rerender(<LossConflictDialog stores={stores} projectId="p" onClose={onClose} />);
-    expect(within(card()).queryByRole('region', { name: 'Версия на сервере' })).toBeNull();
+    expect(within(card()).queryByRole('region', { name: 'Серверная версия' })).toBeNull();
     expect(within(card()).getByRole('button', { name: 'Загрузить серверную карточку' })).toBeTruthy();
   });
   it('ignores a late preview after the owner changes', async () => {

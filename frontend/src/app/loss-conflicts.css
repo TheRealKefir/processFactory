@@ -1,3 +1,20 @@
-.loss-conflicts{overflow-wrap:anywhere}.loss-conflicts h4{font-size:14px;font-weight:600;margin:16px 0 8px}.loss-conflict-observation{white-space:pre-wrap}.loss-conflict-card{border-top:1px solid var(--border-subtle);padding-top:16px;margin-top:20px}.loss-conflict-confirmation{margin-top:16px;padding-left:12px;border-left:2px solid var(--border-control)}.loss-conflicts>.muted{margin-top:20px}.loss-conflicts .actions{margin-bottom:16px}
-@media(pointer:coarse){.dialog:has(.loss-conflicts) button{min-height:44px}}
-@media(max-width:767px){.loss-conflicts .actions{align-items:stretch;flex-direction:column}.loss-conflicts .actions button{width:100%}}
+.loss-conflicts { overflow-wrap: anywhere; }
+.loss-conflicts h4 { margin: 0 0 8px; font-size: .875rem; line-height: 1.428571; font-weight: 600; }
+.loss-conflict-observation { white-space: pre-wrap; }
+.loss-conflict-card { border-block-start: 1px solid var(--border-subtle); padding-block-start: 24px; margin-block-start: 24px; }
+.loss-conflict-card > h3 { margin-block-end: 4px; }
+.loss-conflict-card > small { display: block; margin-block-end: 16px; }
+.loss-conflict-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-block-end: 16px; }
+.loss-conflict-versions > :last-child { border-inline-start: 1px solid var(--border-subtle); padding-inline-start: 24px; }
+.loss-conflict-versions p:last-child { margin-block-end: 0; }
+.loss-conflict-placeholder { color: var(--text-secondary); }
+.loss-conflict-confirmation { margin-block: 16px; padding: 16px; border: 1px solid var(--border-control); border-radius: var(--radius-object); background: var(--bg-subtle); }
+.loss-conflicts > .muted { margin-block-start: 24px; }
+.loss-conflicts .actions { margin-block: 16px; }
+.loss-conflicts > .ui-alert > p { margin-block-end: 12px; }
+@media (max-width: 599px) {
+  .loss-conflict-versions { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .loss-conflict-versions > :last-child { border-inline-start: 0; padding-inline-start: 0; border-block-start: 1px solid var(--border-subtle); padding-block-start: 16px; }
+  .loss-conflicts .actions { align-items: stretch; flex-direction: column; }
+  .loss-conflicts .actions button { inline-size: 100%; }
+}

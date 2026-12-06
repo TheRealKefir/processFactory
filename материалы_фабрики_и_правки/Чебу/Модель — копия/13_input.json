@@ -1,0 +1,92 @@
+{
+  "dataset": "shgn-s0-v1",
+  "base": {
+    "shift_hours": 8,
+    "workdays_month": 22,
+    "price_rub_pc": 500,
+    "blank_rub_pc": 120,
+    "u0_min": 1,
+    "u2_min": 4,
+    "u4_min": 1,
+    "setup_workers": 1,
+    "qc_workers": 1,
+    "store_workers": 1,
+    "machine_rate": 1500,
+    "operator_rate": 300,
+    "setup_rate": 400,
+    "qc_rate": 300,
+    "store_rate": 250
+  },
+  "scenarios": [
+    {
+      "code": "S0",
+      "name": "Базовый",
+      "batch_size": 10,
+      "setup_min": 20,
+      "machines": 1,
+      "operators": 1,
+      "qc_min": 1.5,
+      "investment": 0
+    },
+    {
+      "code": "S1",
+      "name": "SMED",
+      "batch_size": 10,
+      "setup_min": 8,
+      "machines": 1,
+      "operators": 1,
+      "qc_min": 1.5,
+      "investment": 50000
+    },
+    {
+      "code": "S2",
+      "name": "Крупная партия",
+      "batch_size": 20,
+      "setup_min": 20,
+      "machines": 1,
+      "operators": 1,
+      "qc_min": 1.5,
+      "investment": 10000
+    },
+    {
+      "code": "S3",
+      "name": "Второй станок и оператор",
+      "batch_size": 10,
+      "setup_min": 20,
+      "machines": 2,
+      "operators": 2,
+      "qc_min": 1.5,
+      "investment": 4000000
+    },
+    {
+      "code": "S4",
+      "name": "Ускоренный контроль",
+      "batch_size": 10,
+      "setup_min": 20,
+      "machines": 1,
+      "operators": 1,
+      "qc_min": 1,
+      "investment": 20000
+    },
+    {
+      "code": "S5",
+      "name": "Два станка, один оператор",
+      "batch_size": 10,
+      "setup_min": 20,
+      "machines": 2,
+      "operators": 1,
+      "qc_min": 1.5,
+      "investment": 4000000
+    },
+    {
+      "code": "S6",
+      "name": "Три станка + SMED",
+      "batch_size": 10,
+      "setup_min": 8,
+      "machines": 3,
+      "operators": 3,
+      "qc_min": 1.5,
+      "investment": 8050000
+    }
+  ]
+}

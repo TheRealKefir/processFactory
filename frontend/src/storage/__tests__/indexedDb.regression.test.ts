@@ -32,7 +32,7 @@ describe('independent IndexedDB durability regressions', () => {
       const project = createEmptyProject('same', owner === 'guest' ? 'guest' : owner.split(':')[1]!);
       project.name = owner;
       await repo.commit(owner, project, []);
-      await repo.putDraftRun(owner, { id: 'same', projectId: 'same', sheetId: 'sheet_1', inputSnapshot: project.sheets[0]! });
+      await repo.putDraftRun(owner, { id: 'same', projectId: 'same', sheetId: 'sheet_1', inputSnapshot: project.sheets[0]! }, 0);
       await repo.putTemplate(owner, 'same', project);
     }
     repo.close(); repo = await open(name);
@@ -65,7 +65,7 @@ describe('independent IndexedDB durability regressions', () => {
     await first.commit('guest', project, []);
 
     const [saving, deleting] = await Promise.allSettled([
-      first.putDraftRun('guest', run),
+      first.putDraftRun('guest', run, 0),
       target === 'project' ? second.deleteProject('guest', 'p') : second.deleteOwner('guest'),
     ]);
     expect(saving.status).toBe('fulfilled'); expect(deleting.status).toBe('fulfilled');
@@ -82,7 +82,7 @@ describe('independent IndexedDB durability regressions', () => {
 
     const [deleting, saving] = await Promise.allSettled([
       target === 'project' ? first.deleteProject('guest', 'p') : first.deleteOwner('guest'),
-      second.putDraftRun('guest', run),
+      second.putDraftRun('guest', run, 0),
     ]);
     expect(deleting.status).toBe('fulfilled');
     expect(saving).toMatchObject({ status: 'rejected', reason: new Error('Проект не найден в локальном хранилище.') });
@@ -94,9 +94,9 @@ describe('independent IndexedDB durability regressions', () => {
     const repo = await open(`qa-draft-rollback-${crypto.randomUUID()}`);
     const project = createEmptyProject('p', 'guest');
     const run = { id: 'run', projectId: 'p', sheetId: 'sheet_1', inputSnapshot: project.sheets[0]! };
-    await repo.commit('guest', project, []); await repo.putDraftRun('guest', run);
+    await repo.commit('guest', project, []); await repo.putDraftRun('guest', run, 0);
     const invalid = { ...run, uncloneable: () => undefined };
-    await expect(repo.putDraftRun('guest', invalid)).rejects.toThrow();
+    await expect(repo.putDraftRun('guest', invalid, 0)).rejects.toThrow();
     expect(await repo.listDraftRuns('guest')).toEqual([run]);
     expect((await repo.loadOwner('guest')).projects).toEqual([project]);
   });

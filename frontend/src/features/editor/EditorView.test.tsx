@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createEmptySheet } from '../../data/defaultConfigs';
 import { analyzeSheet } from '../../engine';
 import { EditorView } from './EditorView';
@@ -55,6 +56,107 @@ it('offers a closed read-only buffer viewer in the central column without changi
   expect(view.props.onEdit).not.toHaveBeenCalled();
 });
 
+it('requires an explicit workstation before placing a step from the editor tool', async () => {
+  const view = renderEditor();
+  const sheet = view.props.sheet;
+  sheet.groups = [
+    { id: 'station-a', code: 'РМ 1', title: 'Сборка', kind: 'workstation', x: 200, y: 100, w: 240, h: 180, staff: 1, executionMode: 'serial', tableCostRub: 0, equipmentCostRub: 0, areaSqm: 0, locked: false },
+    { id: 'station-b', code: 'РМ 2', title: 'Контроль', kind: 'workstation', x: 500, y: 100, w: 240, h: 180, staff: 1, executionMode: 'serial', tableCostRub: 0, equipmentCostRub: 0, areaSqm: 0, locked: false },
+  ];
+  const created = structuredClone(sheet), save = vi.fn(async (update: (draft: typeof sheet) => void) => update(created));
+  view.rerender(<EditorView {...view.props} onEdit={save} />);
+
+  fireEvent.click(within(screen.getByRole('navigation',{name:'Инструменты редактора'})).getByRole('button', { name: 'Шаг' }));
+  expect(screen.getByRole('dialog', { name: 'Куда добавить шаг?' })).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+
+  fireEvent.change(screen.getByLabelText('Рабочее место'), { target: { value: 'station-b' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Добавить шаг' }));
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.pointerDown(view.container.querySelector('svg.process-canvas')!, { pointerId: 1, clientX: 420, clientY: 260 });
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+
+  expect(created.nodes.at(-1)).toMatchObject({ kind: 'step', stationGroupId: 'station-b', stepNo: 1 });
+  expect(view.props.onSelect).toHaveBeenLastCalledWith(created.nodes.at(-1)!.id);
+});
+
+it('starts placing a step owned by the selected workstation from its properties', async () => {
+  const view = renderEditor();
+  const sheet = structuredClone(view.props.sheet);
+  sheet.groups = [{ id: 'station-a', code: 'РМ 1', title: 'Сборка', kind: 'workstation', x: 200, y: 100, w: 240, h: 180, staff: 1, executionMode: 'serial', tableCostRub: 0, equipmentCostRub: 0, areaSqm: 0, locked: false }];
+  const save=vi.fn(async (update:(draft:typeof sheet)=>void)=>update(sheet));
+  view.rerender(<EditorView {...view.props} sheet={sheet} selected="station-a" selectedIds={['station-a']} onEdit={save} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Добавить шаг в Сборка' }));
+
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.pointerDown(view.container.querySelector('svg.process-canvas')!, { pointerId: 1, clientX: 420, clientY: 260 });
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(sheet.nodes.at(-1)).toMatchObject({ kind: 'step', stationGroupId: 'station-a', stepNo: 1 });
+});
+
+it('keeps the five essential tools visible on mobile and reveals secondary tools from More',()=>{
+  mobileViewport();renderEditor();
+  const rail=within(screen.getByRole('navigation',{name:'Инструменты редактора'}));
+  for(const name of ['Выбор','Сдвиг','Масштаб','Шаг','Связь'])expect(rail.getByRole('button',{name})).toBeTruthy();
+  fireEvent.click(rail.getByRole('button',{name:'Ещё инструменты'}));
+  fireEvent.click(rail.getByRole('button',{name:'Элементы'}));
+  expect(screen.getByRole('complementary',{name:'Каталог элементов'})).toBeTruthy();
+});
+
+it('cancels an active placement and clears it when switching to value stream view',()=>{
+  const view=renderEditor();
+  fireEvent.click(within(screen.getByRole('navigation',{name:'Инструменты редактора'})).getByRole('button',{name:'Шаг'}));
+  expect(screen.getByRole('dialog',{name:'Куда добавить шаг?'})).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Отмена'}));
+  expect(view.props.onEdit).not.toHaveBeenCalled();
+  const step=within(screen.getByRole('navigation',{name:'Инструменты редактора'})).getByRole('button',{name:'Шаг'});
+  expect(step.getAttribute('aria-pressed')).toBe('false');
+});
+
+it('disables placement and connection when the same sheet is displayed as КПСЦ',()=>{
+  const view=renderEditor();
+  const rail=within(screen.getByRole('navigation',{name:'Инструменты редактора'}));
+  fireEvent.click(rail.getByRole('button',{name:'Связь'}));
+  view.rerender(<EditorView {...view.props} vsm />);
+  const updated=within(screen.getByRole('navigation',{name:'Инструменты редактора'}));
+  expect(updated.getByRole('button',{name:'Выбор'}).getAttribute('aria-pressed')).toBe('true');
+  expect(updated.getByRole('button',{name:'Связь'}).hasAttribute('disabled')).toBe(true);
+});
+
+it('exposes zoom and selection keyboard shortcuts without intercepting input fields',()=>{
+  const view=renderEditor();
+  fireEvent.keyDown(window,{key:'z'});
+  const rail=within(screen.getByRole('navigation',{name:'Инструменты редактора'}));
+  expect(rail.getByRole('button',{name:'Масштаб'}).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.keyDown(window,{key:'Escape'});
+  expect(rail.getByRole('button',{name:'Выбор'}).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.keyDown(screen.getByLabelText('Название'),{key:'z'});
+  expect(rail.getByRole('button',{name:'Выбор'}).getAttribute('aria-pressed')).toBe('true');
+  expect(view.props.onEdit).not.toHaveBeenCalled();
+});
+
+it.each(['Вручную','Тележка','Машина','Грузовик'] as const)('uses the %s catalog template to create an edge with that transport method',async method=>{
+  const view=renderEditor(),sheet=view.props.sheet,source=sheet.nodes.at(-1)!,destination=sheet.nodes[0]!,created=structuredClone(sheet);
+  const save=vi.fn(async(update:(draft:typeof sheet)=>void)=>update(created));
+  view.rerender(<EditorView {...view.props} selected={source.id} selectedIds={[source.id]} onEdit={save} />);
+  const catalog=screen.getByRole('complementary',{name:'Каталог элементов'});
+  const transport=within(catalog).getByRole('button',{name:method});
+  expect(transport.querySelector('.transport-preview')).toBeTruthy();
+  fireEvent.click(transport);
+  expect(screen.getByRole('status').textContent).toContain(`Связь: ${method}`);
+  fireEvent.pointerDown(view.container.querySelector(`[data-entity-id="${destination.id}"]`)!,{pointerId:1,clientX:500,clientY:180});
+  await waitFor(()=>expect(save).toHaveBeenCalledTimes(1));
+  expect(created.edges.at(-1)).toMatchObject({from:source.id,to:destination.id,method});
+});
+
+it('shows a КПСЦ heading and does not offer the flat-schema label for its workspace',()=>{
+  const view=renderEditor();
+  view.rerender(<EditorView {...view.props} vsm />);
+  expect(screen.getByRole('heading',{name:/КПСЦ · карта потока создания ценности/})).toBeTruthy();
+  expect(screen.queryByRole('heading',{name:/Плоская схема/})).toBeNull();
+});
+
 it('preserves playback across detail/map/viewport changes without assigning queues to child steps', () => {
   const view = renderEditor(), sheet = structuredClone(view.props.sheet), operation = sheet.nodes[1]!;
   sheet.nodes[0]!.stockQty = 2;
@@ -93,39 +195,32 @@ it('keeps drag/drop coordinates relative to the drawing surface below the open p
   expect(details.parentElement).toBe(drop.parentElement);
 });
 
-it('uses a native modal for a mobile inspector and closes it through Escape even from a field', () => {
-  mobileViewport();
-  renderEditor();
-  fireEvent.click(screen.getByRole('button', { name: 'Свойства' }));
-  const panel = screen.getByRole('dialog', { name: 'Свойства объекта' }) as HTMLDialogElement;
-  expect(panel.open).toBe(true);
-  expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalledTimes(1);
-  fireEvent.focus(screen.getByLabelText('Название', { exact: true }));
-  fireEvent(panel, new Event('cancel', { cancelable: true }));
-  expect(panel.open).toBe(false);
+it('opens a mobile properties surface explicitly and returns to the map without changing selection or viewport',()=>{
+ mobileViewport();const view=renderEditor();expect(view.container.querySelector('[data-editor-surface="map"]')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Свойства'}));expect(screen.getByLabelText('Панель свойств')).toBeTruthy();
+ expect(view.container.querySelector<HTMLElement>('.editor-workspace')?.dataset.canvasVisibility).toBe('visible');
+ fireEvent.click(screen.getByRole('button',{name:'К карте'}));expect(view.container.querySelector('[data-editor-surface="map"]')).toBeTruthy();
+ expect(view.props.onViewport).not.toHaveBeenCalled();expect(view.props.onSelect).not.toHaveBeenCalled();expect(view.props.onEdit).not.toHaveBeenCalled();
 });
-
-it('releases mobile modality on desktop resize and removes its media listener on unmount', () => {
-  const media = mobileViewport();
-  const view = renderEditor();
-  fireEvent.click(screen.getByRole('button', { name: 'Каталог' }));
-  expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalledTimes(1);
-  media.resize(false);
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(screen.getByRole('complementary', { name: 'Каталог элементов' })).toBeTruthy();
-  expect(HTMLDialogElement.prototype.close).toHaveBeenCalled();
-  view.unmount();
-  expect(media.listeners.size).toBe(0);
+it('returns the mobile canvas to view after choosing a transport method',()=>{
+ mobileViewport();const view=renderEditor();fireEvent.click(screen.getByRole('button',{name:'Элементы'}));
+ expect(view.container.querySelector('[data-editor-surface="catalog"]')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Тележка'}));
+ expect(view.container.querySelector('[data-editor-surface="map"]')).toBeTruthy();
+ expect(view.container.querySelector<HTMLElement>('.editor-workspace')?.dataset.canvasVisibility).toBe('visible');
+ expect(within(screen.getByRole('navigation',{name:'Инструменты редактора'})).getByRole('button',{name:'Связь'})).toHaveAttribute('aria-pressed','true');
+ expect(view.props.onEdit).not.toHaveBeenCalled();expect(view.props.onViewport).not.toHaveBeenCalled();
 });
-
-it('closes a mobile drawer before an inspector action opens a separate dialog', () => {
-  mobileViewport();
-  const onLoss = vi.fn(() => expect(document.querySelector('dialog[data-editor-drawer][open]')).toBeNull());
-  renderEditor({ onLoss });
-  fireEvent.click(screen.getByRole('button', { name: 'Свойства' }));
-  expect(screen.getByRole('dialog', { name: 'Свойства объекта' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Зафиксировать проблему' }));
-  expect(onLoss).toHaveBeenCalledTimes(1);
+it('returns catalog tools to desktop layout on resize and removes its media listener',()=>{
+ const media=mobileViewport(),view=renderEditor();fireEvent.click(screen.getByRole('button',{name:'Элементы'}));
+ expect(screen.getByRole('complementary',{name:'Каталог элементов'})).toBeTruthy();media.resize(false);
+ expect(view.container.querySelector('[data-editor-surface="desktop"]')).toBeTruthy();expect(screen.queryByRole('dialog')).toBeNull();
+ expect(view.props.onEdit).not.toHaveBeenCalled();view.unmount();expect(media.listeners.size).toBe(0);
+});
+it('closes the mobile properties surface before its problem action opens another dialog',()=>{
+ mobileViewport();const onLoss=vi.fn();const view=renderEditor({onLoss});fireEvent.click(screen.getByRole('button',{name:'Свойства'}));
+ fireEvent.click(screen.getByText(/Проблемы ·/));fireEvent.click(screen.getByRole('button',{name:'Зафиксировать проблему'}));
+ expect(onLoss).toHaveBeenCalledTimes(1);expect(screen.queryByLabelText('Панель свойств')).toBeNull();expect(view.props.onEdit).not.toHaveBeenCalled();
 });
 
 it('keeps desktop shortcuts active without creating a modal focus scope', () => {
@@ -137,56 +232,33 @@ it('keeps desktop shortcuts active without creating a modal focus scope', () => 
   expect(props.onUndo).toHaveBeenCalledTimes(1);
 });
 
-it('opens with one click after resizing while a separate native dialog is open', () => {
-  const media = mobileViewport(false);
-  renderEditor();
-  const invoker = screen.getByRole('button', { name: 'Свойства' });
-  fireEvent.click(invoker);
-  const external = document.createElement('dialog');
-  document.body.append(external); external.open = true;
-  media.resize(true);
-  expect(HTMLDialogElement.prototype.showModal).not.toHaveBeenCalled();
-  external.remove();
-  fireEvent.click(invoker);
-  expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalledTimes(1);
-  expect((screen.getByRole('dialog', { name: 'Свойства объекта' }) as HTMLDialogElement).open).toBe(true);
+it('keeps editing shortcuts inert while an external native dialog is open',()=>{
+ const media=mobileViewport(false),view=renderEditor(),external=document.createElement('dialog');document.body.append(external);external.open=true;
+ media.resize(true);fireEvent.keyDown(window,{key:'Delete'});fireEvent.keyDown(window,{key:'z',ctrlKey:true});
+ expect(view.props.onEdit).not.toHaveBeenCalled();expect(view.props.onUndo).not.toHaveBeenCalled();external.remove();
+ fireEvent.click(screen.getByRole('button',{name:'Свойства'}));expect(screen.getByLabelText('Панель свойств')).toBeTruthy();
 });
-
-it('releases an active mobile drawer when a separate native dialog opens later', async () => {
-  mobileViewport();
-  renderEditor();
-  const invoker = screen.getByRole('button', { name: 'Свойства' });
-  fireEvent.click(invoker);
-  const panel = screen.getByRole('dialog', { name: 'Свойства объекта' }) as HTMLDialogElement;
-  const external = document.createElement('dialog');
-  await act(async () => { document.body.append(external); external.open = true; });
-  expect(panel.open).toBe(false);
-  external.remove();
-  fireEvent.click(invoker);
-  expect(panel.open).toBe(true);
+it('does not create a second mobile modal when another native dialog opens over properties',async()=>{
+ mobileViewport();const view=renderEditor();fireEvent.click(screen.getByRole('button',{name:'Свойства'}));
+ const external=document.createElement('dialog');await act(async()=>{document.body.append(external);external.open=true;});
+ expect(document.querySelectorAll('dialog[open]')).toHaveLength(1);expect(HTMLDialogElement.prototype.showModal).not.toHaveBeenCalled();
+ external.remove();fireEvent.click(screen.getByRole('button',{name:'К карте'}));expect(view.container.querySelector('[data-editor-surface="map"]')).toBeTruthy();
 });
-it('opens only one drawer and keeps object selection available after reopening the catalog', () => {
-  const sheet = createEmptySheet('sheet');
-  const onSelect = vi.fn();
-  const view = render(<EditorView numericDraftCache={new Map()} numericDraftScope="editor" sheet={sheet} availableSheets={[sheet]} onLevel={vi.fn()} analysis={analyzeSheet(sheet)} readOnly={false} vsm={false} selected={null} selectedIds={[]} onSelect={onSelect} onCopy={vi.fn()} onPaste={vi.fn()} canPaste={false} onSheetChange={vi.fn()} onEdit={async () => {}} onUndo={vi.fn()} onRedo={vi.fn()} onLoss={vi.fn()} onMetrics={vi.fn()} onDraft={vi.fn()} viewport={{ x: 0, y: 0, scale: 1 }} onViewport={vi.fn()} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Свойства' }));
-  expect(view.container.querySelector('.inspector-wrap.open')).not.toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Каталог' }));
-  expect(view.container.querySelector('.palette.open')).not.toBeNull();
-  expect(view.container.querySelector('.inspector-wrap.open')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Рабочее место 1' }));
-  expect(onSelect).toHaveBeenCalledWith(sheet.nodes[1]!.id, false);
-  expect(view.container.querySelector('.palette.open')).toBeNull();
-  expect(view.container.querySelector('.inspector-wrap.open')).not.toBeNull();
-  fireEvent.keyDown(window, { key: 'Escape' });
-  expect(view.container.querySelector('.inspector-wrap.open')).toBeNull();
+it('offers one mobile surface at a time and preserves selection while opening the objects list',()=>{
+ mobileViewport();const view=renderEditor();fireEvent.click(screen.getByRole('button',{name:'Свойства'}));
+ expect(screen.getByLabelText('Панель свойств')).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'Элементы'}));
+ expect(screen.queryByLabelText('Панель свойств')).toBeNull();expect(screen.getByRole('complementary',{name:'Каталог элементов'})).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Список объектов'}));
+ const object=screen.getByRole('button',{name:'Рабочее место 1'});fireEvent.click(object);
+ expect(view.props.onSelect).toHaveBeenCalledWith(view.props.sheet.nodes[1]!.id,false);expect(view.props.onEdit).not.toHaveBeenCalled();
+ fireEvent.click(screen.getAllByRole('button',{name:'К карте'})[0]!);expect(view.props.onViewport).not.toHaveBeenCalled();
 });
 
 it('focuses and scrolls to the problem list when its map marker is selected', () => {
   const project = createEmptyProject('project', 'guest'), sheet = project.sheets[0]!, entityId = sheet.nodes[1]!.id;
   const loss = createMapProblem(project, { projectId: project.id, sheetId: sheet.id, entityId, id: 'problem' }, { observation: 'Очередь', mudaType: 'Ожидание', hypothesis: '' });
   render(<EditorView losses={[loss]} numericDraftCache={new Map()} numericDraftScope="editor" sheet={sheet} availableSheets={[sheet]} onLevel={vi.fn()} analysis={analyzeSheet(sheet)} readOnly={false} vsm={false} selected={entityId} selectedIds={[entityId]} onSelect={vi.fn()} onCopy={vi.fn()} onPaste={vi.fn()} canPaste={false} onSheetChange={vi.fn()} onEdit={async () => {}} onUndo={vi.fn()} onRedo={vi.fn()} onLoss={vi.fn()} onMetrics={vi.fn()} onDraft={vi.fn()} viewport={{ x: 0, y: 0, scale: 1 }} onViewport={vi.fn()} />);
-  const problems = screen.getByRole('region', { name: 'Проблемы объекта' });
+  const problems = screen.getByLabelText('Проблемы объекта');
   problems.scrollIntoView = vi.fn();
   fireEvent.click(screen.getByRole('button', { name: /^Проблема №1,/ }));
   expect(document.activeElement).toBe(problems);

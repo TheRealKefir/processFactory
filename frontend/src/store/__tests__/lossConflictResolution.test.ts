@@ -29,7 +29,7 @@ const byKey = (operations: OutboxOperation[]) => Object.fromEntries(operations.m
 const decision = (store: Store, strategy: 'server' | 'overwrite' | 'recreate' = 'server', version: number | null = 7): LossConflictDecision =>
   ({ strategy, operationRevision: operation(store).localRevision, operationIdempotencyKey: operation(store).idempotencyKey,
     observedServerVersion: version }) as LossConflictDecision;
-async function setup(options: { failure?: ApiError; create?: boolean; absent?: boolean } = {}) {
+async function setup(options: { failure?: ApiError; create?: boolean; absent?: boolean; canWrite?: () => boolean } = {}) {
   const databaseName = `loss-resolution-${crypto.randomUUID()}`;
   const repo = await openRepository(databaseName); repositories.push(repo);
   const server = createEmptyProject('p', 'team'); server.version = 13;
@@ -43,7 +43,7 @@ async function setup(options: { failure?: ApiError; create?: boolean; absent?: b
     saveLoss: async (_id, item, expected) => { sent.push({ loss: structuredClone(item), expected }); throw options.failure ?? conflict(); },
     deleteLoss: async () => {},
   };
-  const store = createProjectStore({ repository: repo, api });
+  const store = createProjectStore({ repository: repo, api, canWrite: options.canWrite });
   await store.getState().initialize(owner); await store.getState().openProject(local);
   await store.getState().saveLoss('p', { ...original, observation: 'Мой конфликтный текст' });
   await store.getState().sync();
@@ -56,6 +56,43 @@ function pauseRead(api: ProjectGateway) {
 }
 
 describe('explicit per-card loss conflict resolution', () => {
+  it.each(['server', 'overwrite', 'recreate'] as const)('refuses %s resolution through invalid durable hierarchy without partial writes', async strategy => {
+    const { store, repo } = await setup({ absent: strategy === 'recreate' });
+    const before = await repo.loadOwner(owner), invalid = structuredClone(before.projects[0]!);
+    invalid.sheets[0]!.hierarchy = { containers: [] };
+    await repo.commit(owner, invalid, before.outbox);
+    const durableBefore = await repo.loadOwner(owner), historyBefore = structuredClone(store.getState().historyBySheetId);
+    await expect(store.getState().resolveLossConflict('p', 'loss', decision(store, strategy, strategy === 'recreate' ? null : 7)))
+      .rejects.toMatchObject({ code: 'INVALID_HIERARCHY' });
+    expect(await repo.loadOwner(owner)).toEqual(durableBefore);
+    expect(store.getState().historyBySheetId).toEqual(historyBefore);
+    expect(document(store)).toEqual(before.projects[0]);
+  });
+
+  it('refuses a read-only conflict resolution before fetching server state', async () => {
+    let writable = true;
+    const { store, repo, api } = await setup({ canWrite: () => writable });
+    let reads = 0;
+    api.getProject = async () => { reads += 1; throw new Error('Read-only action reached the server'); };
+    const before = await repo.loadOwner(owner), token = decision(store);
+    writable = false;
+    await expect(store.getState().resolveLossConflict('p', 'loss', token)).rejects.toMatchObject({ code: 'SHEET_READ_ONLY' });
+    expect(reads).toBe(0);
+    expect(await repo.loadOwner(owner)).toEqual(before);
+  });
+
+  it('rechecks write permission in the durable transaction after conflict preview fetch', async () => {
+    let writable = true;
+    const { store, repo, api, server } = await setup({ canWrite: () => writable });
+    const gate = pauseRead(api), before = await repo.loadOwner(owner), token = decision(store);
+    const resolving = store.getState().resolveLossConflict('p', 'loss', token);
+    await gate.reading;
+    writable = false;
+    gate.finish(server);
+    await expect(resolving).rejects.toMatchObject({ code: 'SHEET_READ_ONLY' });
+    expect(await repo.loadOwner(owner)).toEqual(before);
+  });
+
   it('retains a loss-only 409 across edits/reload and refuses the graph resolver and automatic retries', async () => {
     const { store, repo, api, sent } = await setup();
     await expect(store.getState().resolveConflict('p', 'overwrite')).rejects.toThrow('Конфликт проекта не найден');

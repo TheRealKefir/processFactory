@@ -6,6 +6,7 @@ import { createEmptyProject } from '../../data/defaultConfigs';
 import { analyzeSheet } from '../../engine';
 import { Canvas } from './Canvas';
 import { createMapProblem } from './mapProblems';
+import { hierarchyFixture } from './hierarchyFixture.testUtils';
 import type { ProcessSheet } from '../../types/domain';
 
 function renderKpsc(sheet: ProcessSheet, options: Partial<React.ComponentProps<typeof Canvas>> = {}) {
@@ -99,6 +100,145 @@ describe('map markers and material flow', () => {
 });
 
 describe('KPSC rendering of existing inputs', () => {
+  it.each(['sticky', 'edge', 'ref'] as const)('uses a valid map node as the connection source when %s was selected first', invalidKind => {
+    const sheet = createEmptyProject('p', 'guest').sheets[0]!;
+    const [first, second, third] = sheet.nodes;
+    const invalidId = invalidKind === 'sticky' ? 'note' : invalidKind === 'edge' ? sheet.edges[0]!.id : 'sheet-ref';
+    if (invalidKind === 'sticky') sheet.stickies.push({ id: invalidId, x: 0, y: 0, text: 'Note' });
+    if (invalidKind === 'ref') sheet.nodes.push({ ...first!, id: invalidId, kind: 'ref', refSheetId: 'other-sheet' });
+    const onSelect = vi.fn(), onConnect = vi.fn();
+    const view = renderKpsc(sheet, { vsm: false, selected: invalidId, selectedIds: [invalidId], toolMode: 'connect', onSelect, onConnect });
+    const firstTarget = view.container.querySelector(`[data-entity-id="${first!.id}"]`)!;
+    fireEvent.pointerDown(firstTarget, { pointerId: 1, clientX: 0, clientY: 0 });
+
+    expect(onSelect).toHaveBeenLastCalledWith(first!.id);
+    expect(onConnect).not.toHaveBeenCalled();
+
+    view.rerender(<Canvas {...view.props} selected={first!.id} selectedIds={[first!.id]} />);
+    fireEvent.pointerDown(view.container.querySelector(`[data-entity-id="${second!.id}"]`)!, { pointerId: 2, clientX: 0, clientY: 0 });
+    expect(onConnect).toHaveBeenCalledExactlyOnceWith(first!.id, second!.id);
+    expect(sheet.nodes.some(node => node.id === third!.id)).toBe(true);
+  });
+
+  it('does not use a valid but hidden selection as the source in a focused hierarchy view', () => {
+    const sheet = hierarchyFixture();
+    const onSelect = vi.fn(), onConnect = vi.fn();
+    const view = renderKpsc(sheet, { vsm: false, hierarchyFocus: { kind: 'container', containerId: 'p' },
+      selected: 'b', selectedIds: ['b'], toolMode: 'connect', onSelect, onConnect });
+
+    fireEvent.pointerDown(view.container.querySelector('[data-entity-id="a"]')!, { pointerId: 1, clientX: 0, clientY: 0 });
+
+    expect(onSelect).toHaveBeenLastCalledWith('a');
+    expect(onConnect).not.toHaveBeenCalled();
+  });
+
+  it('uses a separate deterministic value-stream layout without changing saved schema positions', () => {
+    const sheet = createEmptyProject('p', 'guest', 'Поток', '2026-11-28T00:00:00Z').sheets[0]!;
+    sheet.nodes.forEach((node, index) => { node.x = 900 - index * 320; node.y = 360 + index * 40; });
+    const savedPositions = sheet.nodes.map(node => [node.id, node.x, node.y]);
+    const view = renderKpsc(sheet, { vsm: false });
+    const position = (id: string) => view.container.querySelector(`[data-entity-id="${id}"]`)!.getAttribute('transform');
+    const schemaPositions = new Map(sheet.nodes.map(node => [node.id, position(node.id)]));
+
+    view.rerender(<Canvas {...view.props} vsm />);
+
+    expect(sheet.nodes.map(node => [node.id, node.x, node.y])).toEqual(savedPositions);
+    expect(sheet.nodes.every(node => position(node.id) !== schemaPositions.get(node.id))).toBe(true);
+    expect([...view.container.querySelectorAll('g.diagram-edge[data-edge-id]')].map(edge => edge.getAttribute('data-edge-id')))
+      .toEqual(sheet.edges.map(edge => edge.id));
+  });
+
+  it('places an object at the world coordinate under the pointer in placement mode', () => {
+    const sheet = createEmptyProject('p', 'guest').sheets[0]!;
+    const onPlace = vi.fn(), onToolModeChange = vi.fn();
+    const view = renderKpsc(sheet, {
+      toolMode: 'place', onPlace, onToolModeChange,
+      viewport: { x: 20, y: 10, scale: 2 },
+    });
+    vi.spyOn(view.container.querySelector('svg.process-canvas')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 500, 300));
+
+    fireEvent(view.container.querySelector('svg.process-canvas')!, new MouseEvent('pointerdown', {
+      bubbles: true, clientX: 220, clientY: 150,
+    }));
+
+    expect(onPlace).toHaveBeenCalledWith({ x: 50, y: 45 });
+    expect(view.props.onToolModeChange).toHaveBeenCalledWith('select');
+  });
+
+  it('zooms around the clicked map point and exits the tool on Escape', () => {
+    const sheet = createEmptyProject('p', 'guest').sheets[0]!;
+    const onViewport = vi.fn(), onToolModeChange = vi.fn();
+    const view = renderKpsc(sheet, {
+      toolMode: 'zoom', onToolModeChange, onViewport,
+      viewport: { x: 20, y: 10, scale: 2 },
+    });
+    const canvas = view.container.querySelector('svg.process-canvas')!;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 500, 300));
+
+    fireEvent(canvas, new MouseEvent('pointerdown', { bubbles: true, clientX: 220, clientY: 150 }));
+    expect(onViewport).toHaveBeenCalledWith({ x: -5, y: -12.5, scale: 2.5 });
+
+    fireEvent.keyDown(canvas, { key: 'Escape' });
+    expect(onToolModeChange).toHaveBeenCalledWith('select');
+  });
+
+  it('fits a new default value-stream viewport to the rendered canvas', () => {
+    const sheet = createEmptyProject('p', 'guest').sheets[0]!;
+    sheet.nodes.forEach((node, index) => { node.x = index * 900; node.y = index * 400; });
+    const onViewport = vi.fn();
+    const boundsSpy = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1280, 800));
+    try {
+      const view = renderKpsc(sheet, { vsm: true, onViewport, viewport: { x: 20, y: 20, scale: 1 } });
+
+      expect(onViewport).toHaveBeenCalled();
+      const fitted = onViewport.mock.calls.at(-1)![0];
+      const bounds = [...view.container.querySelectorAll<SVGGElement>('.diagram-node')].map(node => {
+        const [x, y] = node.getAttribute('transform')!.match(/translate\(([^,]+),([^\)]+)\)/)!.slice(1).map(Number);
+        const width = node.querySelector('rect') ? Number(node.querySelector('rect')!.getAttribute('width')) : 180;
+        return { left: fitted.x + x! * fitted.scale, top: fitted.y + y! * fitted.scale,
+          right: fitted.x + (x! + width) * fitted.scale, bottom: fitted.y + (y! + 80) * fitted.scale };
+      });
+      expect(Math.min(...bounds.map(bound => bound.left))).toBeGreaterThanOrEqual(0);
+      expect(Math.min(...bounds.map(bound => bound.top))).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...bounds.map(bound => bound.right))).toBeLessThan(1280);
+      expect(Math.max(...bounds.map(bound => bound.bottom))).toBeLessThan(800);
+      const callCount = onViewport.mock.calls.length;
+      view.rerender(<Canvas {...view.props} vsm={false} viewport={fitted} />);
+      view.rerender(<Canvas {...view.props} vsm viewport={fitted} />);
+      expect(onViewport).toHaveBeenCalledTimes(callCount);
+    } finally { boundsSpy.mockRestore(); }
+  });
+
+  it('preserves an existing custom value-stream viewport when reopening the view', () => {
+    const sheet = createEmptyProject('p', 'guest').sheets[0]!;
+    const onViewport = vi.fn();
+    renderKpsc(sheet, { vsm: true, onViewport, viewport: { x: -140, y: 90, scale: .65 } });
+
+    expect(onViewport).not.toHaveBeenCalled();
+  });
+
+  it('shows clickable source diagnostics for partial, cyclic, disconnected and dangling graph elements', () => {
+    const sheet = createEmptyProject('p', 'guest').sheets[0]!;
+    const [first, second, third] = sheet.nodes;
+    sheet.edges = [
+      { ...sheet.edges[0]!, id: 'cycle-ab', from: first!.id, to: second!.id },
+      { ...sheet.edges[0]!, id: 'cycle-ba', from: second!.id, to: first!.id },
+      { ...sheet.edges[0]!, id: 'dangling', from: 'removed-node', to: third!.id },
+    ];
+    const view = renderKpsc(sheet, { vsm: true });
+    const status = screen.getByRole('status', { name: 'КПСЦ показан частично' });
+    fireEvent.click(status.querySelector('summary')!);
+
+    expect(status).toHaveTextContent(/проверьте связи/i);
+    for (const id of ['cycle-ab', 'cycle-ba', 'dangling', first!.id, second!.id, third!.id]) {
+      const source = screen.getByRole('button', { name: new RegExp(id) });
+      fireEvent.click(source);
+      expect(view.props.onSelect).toHaveBeenLastCalledWith(id);
+    }
+    expect(view.container.querySelectorAll('g.diagram-edge[data-edge-id]')).toHaveLength(2);
+    expect(view.container.querySelector('[data-edge-id="dangling"]')).toBeNull();
+  });
+
   it.each([undefined, 0, 3])('renders warehouse shape and available stock %s without inferring WIP', quantity => {
     const sheet = createEmptyProject('p', 'guest', 'Поток', '2026-11-28T00:00:00Z').sheets[0]!;
     sheet.nodes[0]!.stockQty = quantity;
@@ -191,7 +331,7 @@ describe('KPSC rendering of existing inputs', () => {
     expect(callouts.map(item => item.textContent).join(' ')).toContain('Партия: 2 шт · Время: 2 сек');
     expect(view.container.querySelectorAll('.kpsc-wip')).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Проблема №1, Склад → Рабочее место 1' })).toBeInTheDocument();
-    expect(view.container.querySelector('.kpsc-wip')!.getAttribute('data-edge-id')).toBe(base.id);
+    expect(view.container.querySelector(`.kpsc-wip[data-edge-id="${base.id}"]`)).not.toBeNull();
     expect(JSON.stringify(sheet.nodes.map(node => [node.id, node.x, node.y]))).toBe(JSON.stringify([[sheet.nodes[0]!.id, 80, 180], [sheet.nodes[1]!.id, 320, 180], [sheet.nodes[2]!.id, 560, 180]]));
   });
 

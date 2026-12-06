@@ -117,3 +117,9 @@ describe('numeric draft fields',()=>{
  it('commits an explicit zero and a decimal comma only on commit',()=>{const commit=vi.fn();render(<NumericField label="Количество" value={5} min={0} onCommit={commit}/>);const input=screen.getByLabelText('Количество');fireEvent.focus(input);fireEvent.change(input,{target:{value:'0'}});expect(commit).not.toHaveBeenCalled();fireEvent.blur(input);expect(commit).toHaveBeenCalledWith(0);fireEvent.focus(input);fireEvent.change(input,{target:{value:'1,5'}});fireEvent.keyDown(input,{key:'Enter'});expect(commit).toHaveBeenLastCalledWith(1.5);});
  it('keeps missing optional stock distinct from zero',()=>{const commit=vi.fn();render(<NumericField label="Запас" value={10} min={0} integer optional onCommit={commit}/>);const input=screen.getByLabelText('Запас');fireEvent.focus(input);fireEvent.change(input,{target:{value:''}});fireEvent.blur(input);expect(commit).toHaveBeenCalledWith(null);});
 });
+it('marks intermediate input stale immediately but announces validation only after commit',()=>{
+ const validity=vi.fn(),commit=vi.fn();render(<NumericField label="Время" value={3} min={0} onCommit={commit} onValidity={validity}/>);
+ const field=screen.getByLabelText('Время');fireEvent.change(field,{target:{value:'-'}});
+ expect(validity).toHaveBeenLastCalledWith(false,expect.any(String));expect(field.getAttribute('aria-invalid')).toBe('false');
+ fireEvent.blur(field);expect(field.getAttribute('aria-invalid')).toBe('true');expect(commit).not.toHaveBeenCalled();
+});

@@ -8,10 +8,18 @@ import {
 import type { AnnotationBox } from './kpscSymbols';
 import { bufferTimeText, type BufferPlaybackSlice } from './BufferPlayback';
 import { placeBufferAnnotations, screenBoxToSvg, type BufferAnnotationPlacement } from './bufferPlaybackGeometry';
+import { buildHierarchyView } from './hierarchyModel';
+import type { HierarchyFocus } from '../../hierarchy/types';
+import { projectValueStreamLayout } from './vsmLayout';
 import './map-problems.css';
 import './kpsc-symbols.css';
 
 interface Props {
+  toolMode?: CanvasToolMode;
+  onToolModeChange?: (mode: CanvasToolMode) => void;
+  onPlace?: (point: { x: number; y: number }) => void;
+  hierarchyFocus?: HierarchyFocus;
+  onOpenLevel?: (focus: HierarchyFocus) => void;
   bufferSlice?: BufferPlaybackSlice | null;
   onBufferAnnotationCount?: (key: string, count: number) => void;
   onProblemSelect?: (id: string) => void;
@@ -32,9 +40,12 @@ interface Props {
   onViewport: (v: Props['viewport']) => void;
 }
 
+export type CanvasToolMode = 'select' | 'pan' | 'zoom' | 'place' | 'connect';
+
 export function Canvas({
   sheet, viewLevelOverride, analysis, selected, selectedIds, onSelect, onMove, onConnect, readOnly, vsm, grid,
-  connect, viewport, onViewport, losses = [], onProblemSelect, bufferSlice, onBufferAnnotationCount,
+  connect, viewport, onViewport, losses = [], onProblemSelect, bufferSlice, onBufferAnnotationCount, hierarchyFocus, onOpenLevel,
+  toolMode = connect ? 'connect' : 'select', onToolModeChange, onPlace,
 }: Props) {
   const viewLevel = viewLevelOverride ?? sheet.viewLevel;
   const svg = useRef<SVGSVGElement>(null);
@@ -43,23 +54,57 @@ export function Canvas({
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
   const [pan, setPan] = useState<{ x: number; y: number; vx: number; vy: number } | null>(null);
   const [preview, setPreview] = useState<{ id: string; x: number; y: number } | null>(null);
-  const objects = [
+  const didAutoFitVsm = useRef(false);
+  const hierarchyView = hierarchyFocus ? buildHierarchyView(sheet, hierarchyFocus) : undefined;
+  const objects = hierarchyView?.objects ?? [
     ...sheet.groups.map(group => ({ ...group, kind: 'group' as const, title: `${group.code} · ${group.title}` })),
     ...sheet.nodes.filter(node => viewLevel === 'steps' || node.kind !== 'step'),
   ];
+  const layoutEntityIds = [
+    ...objects.map(object => object.id),
+    ...(hierarchyView?.ports.map(port => port.id) ?? []),
+  ];
+  const sourceLinks = hierarchyView
+    ? hierarchyView.projection.materialLinks.map(link => ({ id: link.edgeId,
+      from: link.from.kind === 'entity' ? link.from.entityId : link.from.portId,
+      to: link.to.kind === 'entity' ? link.to.entityId : link.to.portId }))
+    : sheet.edges.map(edge => ({ id: edge.id, from: edge.from, to: edge.to }));
+  const vsmLayout = vsm ? projectValueStreamLayout(layoutEntityIds.map(id => ({ id })), sourceLinks) : undefined;
+  const vsmPositions = new Map(vsmLayout?.nodes.map(node => [node.id, node]) ?? []);
+  const materialLinks = new Map(hierarchyView?.projection.materialLinks.map(link => [link.edgeId, link]) ?? []);
+  const hierarchyPorts = hierarchyView?.ports.map(port => ({ ...port, ...(vsmPositions.get(port.id) ?? {}) }));
   const position = (id: string) => {
     const object = objects.find(item => item.id === id);
     if (!object) return undefined;
-    return { ...object, ...(preview?.id === id ? preview : {}) };
+    const arranged = vsmPositions.get(id);
+    return { ...object, ...(arranged ? { x: arranged.x, y: arranged.y } : {}), ...(preview?.id === id ? preview : {}) };
   };
-  const widthOf = (id: string) => sheet.groups.find(group => group.id === id)?.w ?? 180;
+  const widthOf = (id: string) => objects.find(o=>o.id===id)?.kind==='container'?240:sheet.groups.find(group => group.id === id)?.w ?? 180;
   const heightOf = (id: string) => {
     const group = sheet.groups.find(item => item.id === id);
-    return group ? viewLevel === 'steps' ? group.h : 100 : 80;
+    const ports=hierarchyView?.ports.filter(p=>p.ownerId===id)??[];
+    return Math.max(objects.find(o=>o.id===id)?.kind==='container'?100:group ? viewLevel === 'steps' ? group.h : 100 : 80,30+ports.length*24);
   };
-  const point = (event: PointerEvent) => {
+  const pointAt = (clientX: number, clientY: number) => {
     const rect = svg.current!.getBoundingClientRect();
-    return { x: (event.clientX - rect.left - viewport.x) / viewport.scale, y: (event.clientY - rect.top - viewport.y) / viewport.scale };
+    return { x: (clientX - rect.left - viewport.x) / viewport.scale, y: (clientY - rect.top - viewport.y) / viewport.scale };
+  };
+  const point = (event: PointerEvent) => pointAt(event.clientX, event.clientY);
+  const startPan = (event: PointerEvent<SVGSVGElement>) => {
+    setPan({ x: event.clientX, y: event.clientY, vx: viewport.x, vy: viewport.y });
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const setToolMode = (mode: CanvasToolMode) => onToolModeChange?.(mode);
+  const zoomAt = (clientX: number, clientY: number) => {
+    const p = pointAt(clientX, clientY), rect = svg.current!.getBoundingClientRect();
+    const scale = Math.min(3, viewport.scale * 1.25);
+    const screenX = clientX - rect.left, screenY = clientY - rect.top;
+    onViewport({ x: screenX - p.x * scale, y: screenY - p.y * scale, scale });
+  };
+  const placeAt = (clientX: number, clientY: number) => {
+    if (readOnly || !onPlace) return;
+    onPlace(pointAt(clientX, clientY));
+    setToolMode('select');
   };
   const metrics = new Map(analysis.stationMetrics.map(metric => [metric.stationId, metric]));
   const buildLayout = (scale: number) => {
@@ -72,18 +117,34 @@ export function Canvas({
     });
     const obstacles: AnnotationBox[] = [
       ...objects.map(item => ({ x: position(item.id)!.x, y: position(item.id)!.y, width: widthOf(item.id), height: heightOf(item.id) })),
+      ...(hierarchyPorts?.map(port=>({x:port.x-8,y:port.y-12,width:200,height:28}))??[]),
       ...sheet.stickies.map(note => ({ x: note.x, y: note.y, width: 180, height: 90 })),
       ...problems.map(problem => ({ x: problem.x - 22 / scale, y: problem.y - 22 / scale, width: 44 / scale, height: 44 / scale })),
     ];
-    const anchors = sheet.edges.flatMap(edge => {
-      const a = position(edge.from), b = position(edge.to);
-      if (!a || !b) return [];
-      const ax = a.x + widthOf(edge.from), ay = a.y + 40, bx = b.x, by = b.y + 40, mx = (ax + bx) / 2;
+  const routes = !vsm && hierarchyView ? hierarchyView.links.map(link => ({ ...link, lane: 0 }))
+    : (vsmLayout?.edges ?? sheet.edges.map(edge => ({ ...edge, parallelIndex: 0, parallelCount: 1 })))
+      .flatMap(layoutEdge => {
+        const edge = sheet.edges.find(item => item.id === layoutEdge.id);
+        const fromId = materialLinks.get(layoutEdge.id)?.from;
+        const toId = materialLinks.get(layoutEdge.id)?.to;
+        const fromKey = fromId?.kind === 'entity' ? fromId.entityId : fromId?.portId ?? layoutEdge.from;
+        const toKey = toId?.kind === 'entity' ? toId.entityId : toId?.portId ?? layoutEdge.to;
+        const from = vsm ? vsmPositions.get(fromKey) : position(layoutEdge.from);
+        const to = vsm ? vsmPositions.get(toKey) : position(layoutEdge.to);
+        if (!edge || !from || !to) return [];
+        const fromPort = hierarchyView?.ports.some(port => port.id === fromKey) ?? false;
+        const toPort = hierarchyView?.ports.some(port => port.id === toKey) ?? false;
+        const lane = layoutEdge.parallelIndex - (layoutEdge.parallelCount - 1) / 2;
+        return [{ edge, ax: from.x + (fromPort ? 0 : widthOf(fromKey)), ay: from.y + (fromPort ? 0 : 40),
+          bx: to.x, by: to.y + (toPort ? 0 : 40), lane }];
+      });
+    const anchors = routes.map(({edge,ax,ay,bx,by,lane}) => {
+      const mx = (ax + bx) / 2 + lane * 14;
       const time = edge.timeValue === null || edge.timeUnit === null ? '—' : `${formatKpscNumber(edge.timeValue)} ${edge.timeUnit}`;
       const label = `${edge.method} · ${edge.batchSize} шт · ${time}`;
       const details = `Партия: ${formatKpscNumber(edge.batchSize)} шт · Время: ${time}`;
       const labelWidth = vsm ? Math.max(Math.max(edge.method.length, details.length) * 7.3 + 24, 44 / scale) : label.length * 7 + 20;
-      return [{ edge, ax, ay, bx, by, mx, label, details, labelWidth }];
+      return { edge, ax, ay, bx, by, mx, label, details, labelWidth };
     });
     const lanes = getEdgeAnnotationLanes(anchors.map(item => item.edge), anchors.map(item => ({ left: item.mx - item.labelWidth / 2, right: item.mx + item.labelWidth / 2 })));
     const calloutObstacles = [...obstacles];
@@ -174,17 +235,53 @@ export function Canvas({
     }
     onViewport({ x: 30 - minX * scale, y, scale });
   };
+  useLayoutEffect(() => {
+    if (!vsm || didAutoFitVsm.current) return;
+    didAutoFitVsm.current = true;
+    if (viewport.x === 20 && viewport.y === 20 && viewport.scale === 1) fit();
+  }, [fit, vsm, viewport.x, viewport.y, viewport.scale]);
+  const vsmDiagnostics = vsmLayout ? [
+    ...vsmLayout.invalidEdgeIds.map(id => ({ id, kind: 'Связь с отсутствующим объектом' })),
+    ...vsmLayout.cyclicEdgeIds.map(id => ({ id, kind: 'Связь в циклическом компоненте' })),
+    ...vsmLayout.cyclicEntityIds.map(id => ({ id, kind: 'Операция внутри цикла' })),
+    ...vsmLayout.cycleDependentEntityIds.map(id => ({ id, kind: 'Операция зависит от циклического участка' })),
+    ...vsmLayout.disconnectedEntityIds.map(id => ({ id, kind: 'Отдельный компонент потока' })),
+  ] : [];
   return <section className={`canvas-area${vsm ? ' kpsc-canvas' : ''}`} aria-label={vsm ? 'Карта потока создания ценности' : 'Холст процесса'}>
     <div className="canvas-drawing">
-      <svg ref={svg} className="process-canvas" onPointerDown={event => {
+      {vsmDiagnostics.length > 0 && <div role="status" aria-label="КПСЦ показан частично"
+        style={{ position: 'absolute', insetBlockStart: 8, insetInlineStart: 8, zIndex: 3, maxWidth: 'min(420px, calc(100% - 16px))' }}>
+        <p>КПСЦ показан частично — проверьте связи.</p>
+        <details>
+          <summary>Найти источник · {vsmDiagnostics.length}</summary>
+          {vsmDiagnostics.map(({ id, kind }) => {
+            const object = objects.find(item => item.id === id);
+            const title = object?.title ?? mapObjectTitle(sheet, id) ?? id;
+            return <button key={`${kind}:${id}`} type="button" onClick={() => onSelect(id)}>
+              {kind}: {title} · {id}
+            </button>;
+          })}
+        </details>
+      </div>}
+      <svg ref={svg} className={`process-canvas tool-${toolMode}`} tabIndex={0} aria-label={vsm ? 'Карта КПСЦ' : 'Схема'} onKeyDown={event => {
+        if (event.key === 'Escape' && toolMode !== 'select') { event.preventDefault(); setToolMode('select'); setDrag(null); setPan(null); setPreview(null); }
+        if (event.key === 'Enter' && (toolMode === 'place' || toolMode === 'zoom')) {
+          event.preventDefault();
+          const rect = svg.current!.getBoundingClientRect();
+          const center = { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+          if (toolMode === 'place') placeAt(center.clientX, center.clientY);
+          else zoomAt(center.clientX, center.clientY);
+        }
+      }} onPointerDown={event => {
         if (event.target !== event.currentTarget) return;
-        setPan({ x: event.clientX, y: event.clientY, vx: viewport.x, vy: viewport.y });
-        event.currentTarget.setPointerCapture(event.pointerId);
+        if (toolMode === 'place') { placeAt(event.clientX, event.clientY); return; }
+        if (toolMode === 'zoom') { zoomAt(event.clientX, event.clientY); return; }
+        if (toolMode === 'pan' || toolMode === 'select') startPan(event);
       }} onPointerMove={event => {
         if (pan) onViewport({ ...viewport, x: pan.vx + event.clientX - pan.x, y: pan.vy + event.clientY - pan.y });
         if (drag) { const p = point(event); setPreview({ id: drag.id, x: Math.round((p.x - drag.dx) / 20) * 20, y: Math.round((p.y - drag.dy) / 20) * 20 }); }
       }} onPointerUp={() => {
-        if (drag && preview) onMove(drag.id, preview.x, preview.y);
+        if (drag && preview && !vsm) onMove(drag.id, preview.x, preview.y);
         setDrag(null); setPreview(null); setPan(null);
       }} onPointerCancel={() => { setDrag(null); setPreview(null); setPan(null); }}>
         <defs>
@@ -203,24 +300,38 @@ export function Canvas({
             const title = item.kind === 'step' ? `${item.stepNo ?? '—'}. ${item.title}` : item.title;
             const rawTime = 'timeValue' in item && item.timeValue !== null && item.timeUnit !== null ? `${formatKpscNumber(item.timeValue)} ${item.timeUnit}` : '—';
             const time = metric?.elapsedCycleSec !== null && metric?.elapsedCycleSec !== undefined ? `${formatKpscNumber(metric.elapsedCycleSec)} сек` : rawTime;
-            return <g key={item.id} data-entity-id={item.id} className={`diagram-node ${selectedIds.includes(item.id) ? 'selected' : ''} ${metric?.isOverTakt ? 'overloaded' : ''} ${errors ? 'invalid' : ''}`} transform={`translate(${pos.x},${pos.y})`} onPointerDown={event => {
+            return <g key={item.id} onDoubleClick={()=>{if(item.kind==='container')onOpenLevel?.({kind:'container',containerId:item.id});else if(item.kind==='group')onOpenLevel?.({kind:'group',groupId:item.id});}} data-entity-id={item.id} className={`diagram-node ${selectedIds.includes(item.id) ? 'selected' : ''} ${metric?.isOverTakt ? 'overloaded' : ''} ${errors ? 'invalid' : ''}`} transform={`translate(${pos.x},${pos.y})`} onPointerDown={event => {
               event.stopPropagation();
-              if (connect && !readOnly) { if (selected && selected !== item.id) onConnect(selected, item.id); else onSelect(item.id); return; }
+              if (toolMode === 'place') { placeAt(event.clientX, event.clientY); return; }
+              if (toolMode === 'zoom') { zoomAt(event.clientX, event.clientY); return; }
+              if (toolMode === 'pan') { startPan(event as unknown as PointerEvent<SVGSVGElement>); return; }
+              if (vsm) { onSelect(item.id, event.shiftKey); return; }
+              if ((toolMode === 'connect' || connect) && !readOnly) {
+                const isEndpoint = (id: string | null) => !!id && objects.some(object => object.id === id)
+                  && (sheet.groups.some(group => group.id === id)
+                  || sheet.nodes.some(node => node.id === id && node.kind !== 'step' && node.kind !== 'ref'));
+                if (item.kind === 'container' || item.kind === 'step' || item.kind === 'ref') return;
+                if (isEndpoint(selected) && selected !== item.id) onConnect(selected!, item.id);
+                else onSelect(item.id);
+                return;
+              }
               if (event.shiftKey || !selectedIds.includes(item.id)) onSelect(item.id, event.shiftKey);
-              if (!readOnly) { const p = point(event); setDrag({ id: item.id, dx: p.x - item.x, dy: p.y - item.y }); event.currentTarget.setPointerCapture(event.pointerId); }
+              if (toolMode === 'select' && !readOnly && item.kind!=='container') { const p = point(event); setDrag({ id: item.id, dx: p.x - item.x, dy: p.y - item.y }); event.currentTarget.setPointerCapture?.(event.pointerId); }
             }}>
               <title>{title}</title>
               {vsm && item.kind === 'warehouse' ? <WarehouseGlyph title={item.title} stockQty={item.stockQty} /> : <>
                 <rect width={width} height={height} rx="4" />
                 {vsm ? <path className="kpsc-divider" d={`M0 32H${width}`} /> : null}
                 <text x="12" y="24" className="node-title">{title.length > 27 ? title.slice(0, 26) + '…' : title}</text>
-                <text x="12" y={vsm ? 50 : 46}>{item.kind === 'warehouse' ? 'Доступно: ' + (item.stockQty ?? 'не задано') : item.kind === 'output' ? 'Готовая продукция' : item.kind === 'ref' ? 'Переход к листу' : `${time} · ${item.staff} чел.`}</text>
+                <text x="12" y={vsm ? 50 : 46}>{item.kind === 'warehouse' ? 'Доступно: ' + (item.stockQty ?? 'не задано') : item.kind === 'output' ? 'Готовая продукция' : item.kind === 'ref' ? 'Переход к листу' : item.kind==='container'?`Процесс · ${item.memberCount} объектов`:`${time} · ${item.staff} чел.`}</text>
                 {metric ? <text x="12" y={vsm ? 69 : 66}>{metric.loadPct === null ? 'Такт не подтверждён' : `Загрузка ${formatKpscNumber(Math.round(metric.loadPct * 10) / 10)}%`}</text> : null}
               </>}
               {errors ? <text x={width - 22} y="24" className="error-text">!</text> : null}
               {!vsm && group && viewLevel === 'steps' ? sheet.nodes.filter(node => node.stationGroupId === group.id).map((node, index) => <text key={node.id} x="12" y={90 + index * 24}>{node.stepNo}. {node.title} · {node.timeValue ?? '—'} {node.timeUnit ?? ''}</text>) : null}
             </g>;
           })}
+          {hierarchyView?.projection.stepDependencies.map(dep=>{const from=position(dep.fromStepId),to=position(dep.toStepId);return from&&to?<g key={dep.id} data-dependency-id={dep.id}><path className="hierarchy-dependency" d={`M${from.x+widthOf(from.id)} ${from.y+40}L${to.x} ${to.y+40}`} markerEnd={`url(#${arrowId})`}/><title>Порядок действий · {dep.source}</title></g>:null;})}
+          {hierarchyPorts?.map(port=><g key={port.id} data-port-edge-id={port.edgeId} role="img" aria-label={port.label}><title>{port.label}</title><circle className="hierarchy-port" cx={port.x} cy={port.y} r="6"/><text className="hierarchy-port-label" x={port.x+10} y={port.y-10}>{port.direction==='in'?'Вход':'Выход'} · {port.edgeId}</text></g>)}
           {sheet.stickies.map(note => <g key={note.id} className="diagram-sticky" transform={`translate(${note.x},${note.y})`} onClick={event => onSelect(note.id, event.shiftKey)}><rect width="180" height="90" rx="4" /><text x="12" y="24">{note.text.slice(0, 25)}</text></g>)}
           {edges.map(({ edge, ax, ay, bx, by, mx, label, details, callout, quantity, pile }) => <g key={edge.id} className={selectedIds.includes(edge.id) ? 'diagram-edge selected' : 'diagram-edge'}>
             <path className="kpsc-edge-leader" d={`M${mx} ${callout.y + callout.height}V${Math.min(ay, by)}`} />

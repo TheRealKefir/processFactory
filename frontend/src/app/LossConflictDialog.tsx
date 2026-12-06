@@ -60,12 +60,15 @@ function CardConflict({ stores, project, operation, actions }: { stores: ClientS
   const choices: CardChoice[] = absent ? ['server', 'recreate'] : ['server', 'overwrite'];
   return <section aria-label={`Конфликт карточки ${operation.lossId}`} className="loss-conflict-card" aria-busy={loading}>
     <h3>{local.nodeTitle || 'Карточка потери'} · {sheetName}</h3><small className="muted">Карточка: {operation.lossId}</small>
-    <LossVersion title="Версия на устройстве" loss={local} />
+    <div className="loss-conflict-versions">
+      <LossVersion title="Локальная версия" loss={local} />
+      {preview ? preview.server ? <LossVersion title="Серверная версия" loss={preview.server} /> : <section aria-label="Серверная версия"><h4>Серверная версия</h4><p>Карточка отсутствует в доступном серверном проекте.</p></section>
+        : <div className="loss-conflict-placeholder"><h4>Серверная версия</h4><p>Загрузите актуальную карточку для сравнения. Локальная версия останется на устройстве.</p></div>}
+    </div>
     <button type="button" disabled={actions.disabled} onClick={load}>{loading ? 'Загружаем…' : preview ? 'Обновить серверную карточку' : 'Загрузить серверную карточку'}</button>
     {loading && <p role="status">Загружаем актуальный вариант. Локальная карточка сохраняется.</p>}
     {error && <p role="alert" className="error-text">{error}</p>}
     {preview && <>
-      {preview.server ? <LossVersion title="Версия на сервере" loss={preview.server} /> : <section aria-label="Версия на сервере"><h4>Версия на сервере</h4><p>Карточка отсутствует в доступном серверном проекте.</p></section>}
       {outdated && <p role="status">Выбор устарел. Обновите серверную карточку и выберите решение снова.</p>}
       <div className="actions">{choices.map(strategy => <button type="button" key={strategy} disabled={actions.disabled || outdated} onClick={() => setChoice(strategy)}>{choiceLabel(strategy, absent)}</button>)}</div>
       {choice && !outdated && <section aria-label="Подтверждение решения карточки" className="loss-conflict-confirmation">
@@ -106,8 +109,20 @@ function SyncWorkspace({ stores, projectId, ownerKey, onClose }: Props & { owner
     try { await stores.useProjectStore.getState().resolveConflict(projectId, graphChoice); if (mounted.current) { setGraphChoice(null); setNotice('Решение для графа сохранено. Остальные конфликты требуют отдельного выбора.'); } }
     catch (caught) { if (mounted.current) setGraphChoice(null); throw caught; }
   });
-  return <Dialog title="Синхронизация и сохранение" onClose={close} busy={busy}><div className="loss-conflicts" aria-busy={busy}>
+  return <Dialog title="Синхронизация и сохранение" onClose={close} busy={busy || state.syncing} wide><div className="loss-conflicts" aria-busy={busy || state.syncing}>
     <p>Операций в очереди этого проекта: {operations.length}.</p><p>Данные локально сохраняются автоматически.</p>
+    {(graphConflict || lossConflicts.length > 0) && <div className="ui-alert ui-alert--warning"><p>Нужна проверка двух версий. Экспортируйте локальный проект перед выбором решения.</p>
+      <button type="button" disabled={!project} onClick={() => {
+        if (!project || stores.useAuthStore.getState().ownerKey !== ownerKey || stores.useProjectStore.getState().ownerKey !== ownerKey) return;
+        try {
+          const document = structuredClone(project); delete document.syncMetadata;
+          const blob = new Blob([JSON.stringify(document, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob), link = window.document.createElement('a');
+          link.href = url; link.download = `${project.name.replace(/[^\p{L}\p{N}_-]/gu, '_')}-local.json`;
+          link.click(); URL.revokeObjectURL(url);
+        } catch (caught) { setError(errorText(caught)); }
+      }}>Экспортировать локальную версию</button>
+    </div>}
     {auth.user?.role === 'checker' ? <p>Только просмотр. Разрешать конфликты могут редактирующие роли команды.</p> : auth.status === 'guest' ? <p>Гостевой проект хранится в этом браузере.</p> : !canWrite && <p>Подключитесь к сети и восстановите сессию команды. Локальные изменения сохраняются.</p>}
     <p role="status" aria-live="polite">{busy ? 'Выполняем действие…' : state.syncing ? 'Синхронизируем…' : notice}</p>
     {error && <p role="alert" className="error-text">{error}</p>}

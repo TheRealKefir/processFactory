@@ -113,14 +113,14 @@ async function switchOwner(stores: ClientStores, withCard = false): Promise<Proj
   await screen.findByRole('region', { name: 'Холст процесса' });
   const menu = screen.getByRole('navigation', { name: 'Главное меню' });
   fireEvent.click(within(menu).getByRole('button', { name: 'Метрики' }));
-  await screen.findByRole('heading', { name: 'Метрики и Инфостенд' });
-  fireEvent.click(screen.getByRole('tab', { name: 'Потери и 8D' }));
+  await screen.findByRole('heading', { name: 'Метрики и Инфоцентр' });
+  fireEvent.click(screen.getByRole('tab', { name: 'Потери · 5 почему · Исикава · 8D' }));
   return project;
 }
 
 function toggleMetrics() {
-  fireEvent.click(screen.getByRole('tab', { name: 'Инфостенд' }));
-  fireEvent.click(screen.getByRole('tab', { name: 'Потери и 8D' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Сводка, БКИЗП и сравнение смен' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Потери · 5 почему · Исикава · 8D' }));
 }
 
 describe('owner isolation for pending loss drafts and reload safety', () => {

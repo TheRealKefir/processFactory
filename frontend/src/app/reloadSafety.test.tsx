@@ -42,7 +42,7 @@ it('keeps reload blocked for an invalid settings draft on an inactive sheet and 
   fireEvent.click(screen.getByRole('tab', { name: 'Второй лист' }));
   await waitFor(() => expect(report).toHaveBeenLastCalledWith(false));
   fireEvent.click(screen.getByLabelText('Мои проекты'));
-  await screen.findByRole('heading', { name: 'Проекты производства' });
+  await screen.findByRole('heading', { name: 'Проекты' });
   expect(report).toHaveBeenLastCalledWith(false);
 });
 
@@ -52,6 +52,10 @@ it('blocks reload until a structural local write settles, even when no numeric d
   const pending = new Promise<void>(resolve => { finish = resolve; });
   vi.spyOn(stores.useProjectStore.getState(), 'editSheet').mockReturnValueOnce(pending);
   fireEvent.click(within(screen.getByRole('complementary', { name: 'Каталог элементов' })).getByRole('button', { name: 'Операция' }));
+  const active = stores.useProjectStore.getState();
+  expect(active.projects[active.activeProjectId!]?.sheets[0]?.nodes.some(node => node.kind === 'operation')).toBe(false);
+  expect(report).not.toHaveBeenLastCalledWith(false);
+  fireEvent.pointerDown(screen.getByLabelText('Схема'), { pointerId: 1, clientX: 420, clientY: 260 });
   await waitFor(() => expect(report).toHaveBeenLastCalledWith(false));
   await act(async () => { finish(); await pending; });
   await waitFor(() => expect(report).toHaveBeenLastCalledWith(true));

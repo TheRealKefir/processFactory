@@ -33,6 +33,7 @@ function projectPage(name: string): PaginatedDto<ProjectListItemDto> {
 async function setup(status: 'offline' | 'authenticated' | 'guest' = 'offline', role: UserProfileDto['role'] = 'leader', options: {
   onCreate?: (name: string) => Promise<void>;
   listProjects?: ApiClient['listProjects'];
+  onLogout?: () => void;
 } = {}) {
   const transport = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ items: [], total: 0, limit: 100, offset: 0 })));
   const api = new ApiClient({ fetch: transport });
@@ -46,7 +47,7 @@ async function setup(status: 'offline' | 'authenticated' | 'guest' = 'offline', 
   stores.useAuthStore.setState({ status, user: status === 'guest' ? null : user, ownerKey });
   stores.useProjectStore.getState().setOnline(true);
   const onOpen = vi.fn(), onCreate = vi.fn<(name: string) => Promise<void>>(options.onCreate ?? (async () => {})), onImport = vi.fn();
-  render(<ProjectsScreen stores={stores} onOpen={onOpen} onCreate={onCreate} onImport={onImport} onLogout={() => {}} />);
+  render(<ProjectsScreen stores={stores} onOpen={onOpen} onCreate={onCreate} onImport={onImport} onLogout={options.onLogout ?? (() => {})} />);
   return { stores, transport, onOpen, onCreate, onImport };
 }
 
@@ -57,8 +58,9 @@ describe('project access with an offline team identity', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Сохранённый поток' }));
     expect(onOpen).toHaveBeenCalledWith(stores.useProjectStore.getState().projects.p);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Новый проект' }).disabled).toBe(true);
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Импорт JSON' }).disabled).toBe(true);
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Удалить' }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Импортировать файл' }).disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText('Действия проекта Сохранённый поток'));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Удалить проект Сохранённый поток' }).disabled).toBe(true);
     expect(screen.getByText(/Для создания, импорта и удаления командных проектов подключитесь к сети/)).toBeTruthy();
     expect(onCreate).not.toHaveBeenCalled();
     expect(onImport).not.toHaveBeenCalled();
@@ -68,7 +70,8 @@ describe('project access with an offline team identity', () => {
   it('does not delete a local team project when connectivity is lost after opening the confirmation', async () => {
     const { stores } = await setup('authenticated');
     const remove = vi.spyOn(stores.api, 'deleteProject');
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }));
+    fireEvent.click(screen.getByLabelText('Действия проекта Сохранённый поток'));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить проект Сохранённый поток' }));
     const dialog = screen.getByRole('dialog', { name: 'Удалить проект?' });
     act(() => { stores.useAuthStore.setState({ status: 'offline', accessToken: null }); });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Удалить проект' }));
@@ -79,7 +82,8 @@ describe('project access with an offline team identity', () => {
 
   it('keeps a cached checker in read-only mode', async () => {
     await setup('offline', 'checker');
-    for (const name of ['Новый проект', 'Импорт JSON', 'Удалить']) {
+    fireEvent.click(screen.getByLabelText('Действия проекта Сохранённый поток'));
+    for (const name of ['Новый проект', 'Импортировать файл', 'Удалить проект Сохранённый поток']) {
       expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true);
     }
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранённый поток' }).disabled).toBe(false);
@@ -87,7 +91,8 @@ describe('project access with an offline team identity', () => {
 
   it('still allows a guest to delete a local project without server access', async () => {
     const { stores, transport } = await setup('guest');
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }));
+    fireEvent.click(screen.getByLabelText('Действия проекта Сохранённый поток'));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить проект Сохранённый поток' }));
     const dialog = screen.getByRole('dialog', { name: 'Удалить проект?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Удалить проект' }));
     await waitFor(() => expect(stores.useProjectStore.getState().projects.p).toBeUndefined());
@@ -110,7 +115,7 @@ describe('project creation', () => {
 
     expect(onCreate).toHaveBeenCalledTimes(1);
     expect(onCreate).toHaveBeenCalledWith('Новый процесс');
-    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Создать' }).disabled).toBe(true);
+    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Создаём…' }).disabled).toBe(true);
     await act(async () => { pending.resolve(); });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -152,7 +157,7 @@ describe('project creation', () => {
     expect(onCreate).toHaveBeenCalledTimes(2);
     expect(onCreate).toHaveBeenLastCalledWith('Новый цех');
     expect(within(dialog).queryByRole('alert')).toBeNull();
-    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Создать' }).disabled).toBe(true);
+    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Создаём…' }).disabled).toBe(true);
     await act(async () => { retry.resolve(); });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -219,5 +224,151 @@ describe('project list request ordering', () => {
     expect(screen.queryByText('Загружаем проекты…')).toBeNull();
     await act(async () => { pending.reject(new Error('Сеть недоступна')); });
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('project registry interactions', () => {
+  it('provides one creation action and one import action for a genuinely empty registry', async () => {
+    const { stores } = await setup('guest');
+    await act(async () => { await stores.useProjectStore.getState().removeProject('p'); });
+    expect(screen.getAllByRole('button', { name: /Новый проект|Создать проект/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Импорт/ })).toHaveLength(1);
+    expect(screen.getByRole('heading', { name: 'Создайте первую модель процесса' })).toBeTruthy();
+  });
+
+  it('filters only the loaded registry and recovers from no search results without refetching', async () => {
+    const listProjects = vi.fn<ApiClient['listProjects']>(async () => projectPage('Сборка рамы'));
+    await setup('authenticated', 'leader', { listProjects });
+    await screen.findByRole('button', { name: 'Сборка рамы' });
+    const search = screen.getByRole('searchbox', { name: 'Поиск в загруженных проектах' });
+    fireEvent.change(search, { target: { value: 'РАМЫ' } });
+    expect(screen.getByRole('button', { name: 'Сборка рамы' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Сохранённый поток' })).toBeNull();
+    fireEvent.change(search, { target: { value: 'нет такого проекта' } });
+    expect(screen.getByText('Ничего не найдено')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить поиск' }));
+    expect(screen.getByRole('button', { name: 'Сохранённый поток' })).toBeTruthy();
+    expect(listProjects).toHaveBeenCalledTimes(1);
+    expect(listProjects).toHaveBeenCalledWith({ limit: 100 });
+  });
+
+  it('shows pending on the opening project row and sends only one remote document read', async () => {
+    const request = deferred<ReturnType<typeof createEmptyProject>>();
+    const { stores, onOpen } = await setup('authenticated', 'leader', { listProjects: async () => projectPage('Сборка рамы') });
+    const get = vi.spyOn(stores.api, 'getProject').mockReturnValue(request.promise);
+    const open = await screen.findByRole('button', { name: 'Сборка рамы' });
+    act(() => { open.click(); open.click(); });
+    const calls = get.mock.calls.length;
+    const busy = open.closest('tr')?.getAttribute('aria-busy');
+    const remote = createEmptyProject('Сборка рамы', 't', 'Сборка рамы');
+    await act(async () => { request.resolve(remote); });
+    expect(calls).toBe(1);
+    expect(busy).toBe('true');
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledWith(remote);
+  });
+
+  it('ignores a remote open completed after the authentication owner changed', async () => {
+    const request = deferred<ReturnType<typeof createEmptyProject>>();
+    const { stores, onOpen } = await setup('authenticated', 'leader', { listProjects: async () => projectPage('Сборка рамы') });
+    vi.spyOn(stores.api, 'getProject').mockReturnValue(request.promise);
+    fireEvent.click(await screen.findByRole('button', { name: 'Сборка рамы' }));
+    act(() => { stores.useAuthStore.setState({ ownerKey: userOwnerKey('t', 'new-owner') }); });
+    await act(async () => { request.resolve(createEmptyProject('Сборка рамы', 't')); });
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('invalidates the earlier open after an owner A to B to A round trip, including a batched switch', async () => {
+    const old = deferred<ReturnType<typeof createEmptyProject>>();
+    const fresh = deferred<ReturnType<typeof createEmptyProject>>();
+    const { stores, onOpen } = await setup('authenticated', 'leader', { listProjects: async () => projectPage('Сборка рамы') });
+    const get = vi.spyOn(stores.api, 'getProject').mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
+    fireEvent.click(await screen.findByRole('button', { name: 'Сборка рамы' }));
+    act(() => {
+      stores.useAuthStore.setState({ ownerKey: userOwnerKey('t', 'temporary-owner') });
+      stores.useAuthStore.setState({ ownerKey: userOwnerKey('t', 'u') });
+    });
+    const open = await screen.findByRole('button', { name: 'Сборка рамы' });
+    expect((open as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(open);
+    await act(async () => { old.resolve(createEmptyProject('old-visit', 't')); });
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(get).toHaveBeenCalledTimes(2);
+    const document = createEmptyProject('fresh-visit', 't');
+    await act(async () => { fresh.resolve(document); });
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(document);
+  });
+
+  it('keeps a delete confirmation pending and sends one delete command', async () => {
+    const pending = deferred<void>();
+    const { stores } = await setup('authenticated');
+    const remove = vi.spyOn(stores.api, 'deleteProject').mockReturnValue(pending.promise);
+    fireEvent.click(screen.getByLabelText('Действия проекта Сохранённый поток'));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить проект Сохранённый поток' }));
+    const dialog = screen.getByRole('dialog', { name: 'Удалить проект?' });
+    const confirm = within(dialog).getByRole('button', { name: 'Удалить проект' });
+    act(() => { confirm.click(); confirm.click(); });
+    fireEvent(dialog, new Event('cancel', { cancelable: true })); fireEvent.click(dialog);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(remove).toHaveBeenCalledTimes(1);
+    await act(async () => { pending.resolve(); });
+    await waitFor(() => expect(stores.useProjectStore.getState().projects.p).toBeUndefined());
+  });
+
+  it('removes the deleted project from its original owner without deleting another owner’s same-ID project', async () => {
+    const pending = deferred<void>();
+    let stores!: ClientStores;
+    const logout = () => {
+      stores.useAuthStore.setState({ status: 'anonymous', user: null, accessToken: null, ownerKey: null });
+      stores.useProjectStore.getState().clear();
+    };
+    ({ stores } = await setup('authenticated', 'leader', { onLogout: logout }));
+    const owner = userOwnerKey('t', 'u');
+    const otherOwner = userOwnerKey('other-team', 'other-user');
+    await stores.repository.commit(otherOwner, createEmptyProject('p', 'other-team', 'Другой проект'), []);
+    vi.spyOn(stores.api, 'deleteProject').mockReturnValue(pending.promise);
+
+    fireEvent.click(screen.getByLabelText('Действия проекта Сохранённый поток'));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить проект Сохранённый поток' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Удалить проект?' }))
+      .getByRole('button', { name: 'Удалить проект' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Выйти' }));
+    const otherUser: UserProfileDto = { id: 'other-user', team_id: 'other-team', team_code: 'other',
+      team_title: 'Другая команда', login: 'leader', role: 'leader' };
+    stores.useAuthStore.setState({ status: 'authenticated', user: otherUser, accessToken: 'other-token', ownerKey: otherOwner });
+    await act(async () => { await stores.useProjectStore.getState().initialize(otherOwner); });
+    await act(async () => { pending.resolve(); });
+
+    expect((await stores.repository.loadOwner(owner)).projects).toHaveLength(0);
+    expect((await stores.repository.loadOwner(otherOwner)).projects.map(project => project.name)).toEqual(['Другой проект']);
+    expect(stores.useProjectStore.getState().projects.p?.name).toBe('Другой проект');
+  });
+
+  it('cleans the active store when the original owner signs back in before the delete response', async () => {
+    const pending = deferred<void>();
+    let stores!: ClientStores;
+    const logout = () => {
+      stores.useAuthStore.setState({ status: 'anonymous', user: null, accessToken: null, ownerKey: null });
+      stores.useProjectStore.getState().clear();
+    };
+    ({ stores } = await setup('authenticated', 'leader', { onLogout: logout }));
+    const owner = userOwnerKey('t', 'u');
+    vi.spyOn(stores.api, 'deleteProject').mockReturnValue(pending.promise);
+
+    fireEvent.click(screen.getByLabelText('Действия проекта Сохранённый поток'));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить проект Сохранённый поток' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Удалить проект?' }))
+      .getByRole('button', { name: 'Удалить проект' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Выйти' }));
+    const user: UserProfileDto = { id: 'u', team_id: 't', team_code: 'test', team_title: 'Команда', login: 'leader', role: 'leader' };
+    stores.useAuthStore.setState({ status: 'authenticated', user, accessToken: 'new-token', ownerKey: owner });
+    await act(async () => { await stores.useProjectStore.getState().initialize(owner); });
+    expect(stores.useProjectStore.getState().ownerKey).toBe(owner);
+    expect(stores.useProjectStore.getState().projects.p?.name).toBe('Сохранённый поток');
+
+    await act(async () => { pending.resolve(); });
+
+    expect((await stores.repository.loadOwner(owner)).projects).toHaveLength(0);
+    await waitFor(() => expect(stores.useProjectStore.getState().projects.p).toBeUndefined());
   });
 });

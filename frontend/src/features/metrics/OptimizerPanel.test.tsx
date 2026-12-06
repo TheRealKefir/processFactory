@@ -52,3 +52,22 @@ it('requires a fresh confirmation after a dirty draft invalidates a confirmed pr
   expect(screen.getByRole<HTMLInputElement>('checkbox', { name: label }).checked).toBe(false);
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Создать новый лист' }).disabled).toBe(true);
 });
+
+it('blocks an older preview after a sheet revision until it is explicitly refreshed and reconfirmed', () => {
+  const props = setup();
+  const view = render(<OptimizerPanel {...props} />);
+  const label = 'Подтверждаю технологическую выполнимость и проверку условий предложения';
+  fireEvent.click(screen.getByLabelText(label));
+  const changed = structuredClone(props.sheet);
+  changed.edges[0]!.batchSize = 3;
+  view.rerender(<OptimizerPanel {...props} sheet={changed} />);
+  expect(screen.getByRole('button', { name: 'Обновить просмотр' })).toBeTruthy();
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: label }).checked).toBe(false);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Создать новый лист' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Обновить просмотр' }));
+  expect(screen.queryByRole('button', { name: 'Обновить просмотр' })).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Создать новый лист' }).disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText(label));
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Создать новый лист' }).disabled).toBe(false);
+  expect(props.onAddSheet).not.toHaveBeenCalled();
+});

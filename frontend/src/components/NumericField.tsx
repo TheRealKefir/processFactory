@@ -109,15 +109,16 @@ export function NumericField({ label, fieldKey, value, onCommit, min, max, integ
       onChange={event => {
         const text = event.currentTarget.value;
         revision.current = Symbol(); setDraft(text); setDirty(true);
-        setError(parse(text) === undefined ? 'Некорректное число. Изменения ещё не применены.' : ''); report(false);
+        setError(''); report(false);
       }} onBlur={() => void commit()} onKeyDown={event => {
         if (event.key === 'Enter') { event.preventDefault(); void commit(); }
         if (event.key === 'Escape') {
-          event.preventDefault(); revision.current = Symbol();
+          event.preventDefault(); event.stopPropagation(); revision.current = Symbol();
           scope?.cache.delete(fieldId);
           setDraft(value == null ? '' : String(value)); setDirty(false); setError(''); report(true);
         }
       }} />
-    {error ? <span id={`${id}-error`} className="error-text">{error}</span> : null}
+    {dirty && !error ? <span className="ui-save-state" data-state="dirty">Не применено</span> : null}
+    {error ? <span role="status" aria-live="polite" id={`${id}-error`} className="error-text">{error}</span> : null}
   </label>;
 }

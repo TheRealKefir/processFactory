@@ -183,8 +183,8 @@ describe('editable document version boundaries', () => {
   it('rejects a new local snapshot of an unsupported input without modifying historical snapshots', async () => {
     const { repository } = await setup();
     const saved = { id: 'run', projectId: 'p', sheetId: 'sheet_1', inputSnapshot: document().sheets[0]! };
-    await repository.putDraftRun(owner, saved);
-    await expect(repository.putDraftRun(owner, { ...saved, inputSnapshot: future('sheet').sheets[0]! }))
+    await repository.putDraftRun(owner, saved, 0);
+    await expect(repository.putDraftRun(owner, { ...saved, inputSnapshot: future('sheet').sheets[0]! }, 0))
       .rejects.toThrowError(unsupported);
     expect(await repository.listDraftRuns(owner)).toEqual([saved]);
   });

@@ -31,3 +31,6 @@ blob-report/
 .env.*.local
 !backend/.env.example
 !.env.example
+
+# Local planning notes
+docs/plans/*.md

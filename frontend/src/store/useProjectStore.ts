@@ -2,7 +2,10 @@ import { create } from 'zustand';
 import { assertSupportedDocumentVersions, UnsupportedSchemaVersionError } from '../types/documentVersion';
 import { ApiError } from '../api/client';
 import { migrateProjectDocument, type LossCase8D, type ProcessSheet, type ProjectDocument, type SheetAnalysisResult, type SyncMetadata } from '../types/domain';
-import { assertOwnership, type ClientRepository, type LossGenerationMap, type OutboxOperation, type OwnerKey, type ProjectMutation, type ProjectSnapshot } from '../storage/indexedDb';
+import { assertOwnership, sameSnapshotValue, type ClientRepository, type DraftRun, type LossGenerationMap, type OutboxOperation, type OwnerKey, type ProjectMutation, type ProjectSnapshot } from '../storage/indexedDb';
+import { prepareHierarchyCommand } from '../hierarchy/commands';
+import type { HierarchyCommandResult, HierarchyIntent } from '../hierarchy/types';
+import { assertEditableHierarchy, SheetEditError, type DurableSheetSnapshot, type SheetEditScope } from './hierarchyEditing';
 
 export interface ProjectGateway {
   getProject(id: string): Promise<ProjectDocument>;
@@ -21,7 +24,7 @@ export type LossConflictDecision = { operationRevision: number; operationIdempot
   | { strategy: 'overwrite'; observedServerVersion: number }
   | { strategy: 'recreate'; observedServerVersion: null }
 );
-interface SheetHistory { undo: ProcessSheet[]; redo: ProcessSheet[] }
+interface SheetHistory { undo: ProcessSheet[]; redo: ProcessSheet[]; expectedSheet: ProcessSheet }
 export interface ProjectState {
   ownerKey: OwnerKey | null;
   projects: Record<string, ProjectDocument>;
@@ -35,8 +38,13 @@ export interface ProjectState {
   error: Error | null;
   initialize(ownerKey: OwnerKey): Promise<void>;
   clear(): void;
+  waitForIdle(): Promise<void>;
   openProject(project: ProjectDocument): Promise<void>;
-  editSheet(projectId: string, sheetId: string, update: (sheet: ProcessSheet) => void): Promise<void>;
+  editSheet(projectId: string, sheetId: string, update: (sheet: ProcessSheet) => void, scope?: SheetEditScope): Promise<void>;
+  captureSheetEdit(projectId: string, sheetId: string): SheetEditScope;
+  applyHierarchyCommand(scope: SheetEditScope, intent: HierarchyIntent, confirmedDissolveIds?: readonly string[]): Promise<HierarchyCommandResult>;
+  readSheetSnapshot(scope: SheetEditScope): Promise<DurableSheetSnapshot>;
+  saveDraftRun(scope: SheetEditScope, run: DraftRun, isCurrent?: () => boolean): Promise<void>;
   undo(projectId: string, sheetId: string): Promise<void>;
   redo(projectId: string, sheetId: string): Promise<void>;
   renameProject(projectId: string, name: string): Promise<void>;
@@ -62,6 +70,7 @@ interface ProjectStoreOptions {
   now?: () => string;
   newId?: () => string;
   historyLimit?: number;
+  canWrite?: () => boolean;
 }
 const historyKey = (projectId: string, sheetId: string) => JSON.stringify([projectId, sheetId]);
 const revision = (project: ProjectDocument) => project.syncMetadata?.localRevision ?? 0;
@@ -172,6 +181,11 @@ export function createProjectStore(options: ProjectStoreOptions) {
       if (!owner) throw new Error('Сначала откройте локальное хранилище.');
       return { owner, epoch: generation };
     };
+    const requireWritable = () => {
+      if (options.canWrite?.() === false) {
+        throw new SheetEditError('SHEET_READ_ONLY', 'Редактирование недоступно в режиме просмотра.');
+      }
+    };
     const requireCurrent = (owner: OwnerKey, epoch: number) => {
       if (!current(owner, epoch)) throw new Error('Владелец или сеанс хранилища изменился. Откройте конфликт снова.');
     };
@@ -197,7 +211,11 @@ export function createProjectStore(options: ProjectStoreOptions) {
         if (!current(owner, epoch)) return;
         const snapshot = await repository.mutate(owner, id, before => {
           if (!before.project) throw new Error('Проект не найден.');
-          return update({ project: before.project, operations: before.operations, lossGenerations: before.lossGenerations }, owner);
+          requireWritable();
+          assertEditableHierarchy(before.project);
+          const next = update({ project: before.project, operations: before.operations, lossGenerations: before.lossGenerations }, owner);
+          if (next) assertEditableHierarchy(next.project);
+          return next;
         });
         publish(owner, epoch, snapshot);
       });
@@ -221,6 +239,44 @@ export function createProjectStore(options: ProjectStoreOptions) {
         syncState: pending.some(op => op.status === 'conflict') ? 'conflict' : owner === 'guest' || !get().online ? 'offline' : 'pending' };
       return { project: next, operations: pending };
     };
+    const requireScopeOwner = (scope: SheetEditScope) => {
+      if (get().ownerKey !== scope.ownerKey || generation !== scope.generation) {
+        throw new SheetEditError('STALE_SHEET_EDIT', 'Владелец или сеанс изменился. Откройте действие снова.');
+      }
+    };
+    const requireScopeRevision = (scope: SheetEditScope, project: ProjectDocument) => {
+      requireScopeOwner(scope);
+      if (scope.projectId !== project.id || scope.localRevision !== revision(project)
+        || !project.sheets.some(sheet => sheet.id === scope.sheetId)) {
+        throw new SheetEditError('STALE_SHEET_EDIT', 'Проект изменился после предварительного просмотра. Повторите действие.');
+      }
+    };
+    const commitSheetEdit = async (projectId: string, sheetId: string,
+      update: (sheet: ProcessSheet) => boolean, scope?: SheetEditScope) => {
+      const key = historyKey(projectId, sheetId);
+      const { owner: startingOwner, epoch } = context();
+      if (scope) requireScopeOwner(scope);
+      let nextHistory: SheetHistory | undefined;
+      await mutate(projectId, ({ project, operations }, owner) => {
+        if (scope) {
+          requireScopeRevision(scope, project);
+          if (scope.sheetId !== sheetId) throw new SheetEditError('STALE_SHEET_EDIT', 'Выбран другой лист. Повторите действие.');
+        }
+        const next = clone(project), sheet = next.sheets.find(item => item.id === sheetId);
+        if (!sheet) throw new Error('Лист не найден.');
+        const original = clone(sheet);
+        if (!update(sheet)) return undefined;
+        if (sheet.id !== sheetId) throw new Error('Нельзя изменить идентификатор листа.');
+        const history = get().historyBySheetId[key];
+        // Continue only the chain belonging to this complete sheet. A refreshed
+        // store copy must not authorize replaying history over another writer.
+        const undo = history && sameSnapshotValue(history.expectedSheet, original) ? history.undo : [];
+        nextHistory = { undo: [...undo, original].slice(-historyLimit), redo: [], expectedSheet: clone(sheet) };
+        return changed(next, operations, owner);
+      });
+      if (scope) requireScopeOwner(scope);
+      if (nextHistory && current(startingOwner, epoch)) set(state => ({ historyBySheetId: { ...state.historyBySheetId, [key]: nextHistory! } }));
+    };
     const historyAction = async (projectId: string, sheetId: string, direction: 'undo' | 'redo') => {
       const { owner: startingOwner, epoch } = context();
       const key = historyKey(projectId, sheetId);
@@ -229,9 +285,12 @@ export function createProjectStore(options: ProjectStoreOptions) {
         const history = get().historyBySheetId[key];
         const target = history?.[direction].at(-1);
         const sheet = project.sheets.find(item => item.id === sheetId);
-        if (!target || !history || !sheet) return undefined;
-        nextHistory = direction === 'undo' ? { undo: history.undo.slice(0, -1), redo: [...history.redo, clone(sheet)] }
-          : { undo: [...history.undo, clone(sheet)], redo: history.redo.slice(0, -1) };
+        if (!target || !history) return undefined;
+        if (!sheet || !sameSnapshotValue(history.expectedSheet, sheet)) {
+          throw new SheetEditError('STALE_SHEET_EDIT', 'Лист изменился после локальной правки. Отмена или повтор этой истории недоступны.');
+        }
+        nextHistory = { ...(direction === 'undo' ? { undo: history.undo.slice(0, -1), redo: [...history.redo, clone(sheet)] }
+          : { undo: [...history.undo, clone(sheet)], redo: history.redo.slice(0, -1) }), expectedSheet: clone(target) };
         const next = clone(project); next.sheets = next.sheets.map(item => item.id === sheetId ? clone(target) : item);
         return changed(next, operations, owner);
       });
@@ -244,6 +303,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
         generation++; syncFlight = null;
         set({ ownerKey: null, projects: {}, outbox: [], activeProjectId: null, historyBySheetId: {}, analysisBySheetId: {}, loading: false, syncing: false, error: null });
       },
+      waitForIdle: () => queue.then(() => undefined),
       initialize: async owner => {
         const epoch = ++generation;
         syncFlight = null;
@@ -277,19 +337,53 @@ export function createProjectStore(options: ProjectStoreOptions) {
           publish(owner, epoch, snapshot);
         });
       },
-      editSheet: async (projectId, sheetId, update) => {
-        const key = historyKey(projectId, sheetId);
-        let beforeSheet: ProcessSheet | undefined;
-        const { owner: startingOwner, epoch } = context();
-        await mutate(projectId, ({ project, operations }, owner) => {
-          const next = clone(project); const sheet = next.sheets.find(item => item.id === sheetId);
-          if (!sheet) throw new Error('Лист не найден.');
-          beforeSheet = clone(sheet); update(sheet);
-          if (sheet.id !== sheetId) throw new Error('Нельзя изменить идентификатор листа.');
-          return changed(next, operations, owner);
+      editSheet: (projectId, sheetId, update, scope) => commitSheetEdit(projectId, sheetId, sheet => { update(sheet); return true; }, scope && { ...scope }),
+      captureSheetEdit: (projectId, sheetId) => {
+        const { owner, epoch } = context(), project = get().projects[projectId];
+        if (!project?.sheets.some(sheet => sheet.id === sheetId)) throw new Error('Лист не найден.');
+        return Object.freeze({ ownerKey: owner, generation: epoch, projectId, sheetId, localRevision: revision(project) });
+      },
+      applyHierarchyCommand: async (scope, intent, confirmedDissolveIds) => {
+        const expected = { ...scope }, submitted = clone(intent), confirmed = clone(confirmedDissolveIds);
+        let result: HierarchyCommandResult = { status: 'noop' };
+        await commitSheetEdit(expected.projectId, expected.sheetId, sheet => {
+          result = prepareHierarchyCommand(sheet, submitted, confirmed);
+          if (result.status !== 'ready') return false;
+          if (result.plan.patch.kind === 'remove') delete sheet.hierarchy;
+          else sheet.hierarchy = result.plan.patch.hierarchy;
+          return true;
+        }, expected);
+        return result;
+      },
+      readSheetSnapshot: async scope => {
+        const expected = { ...scope };
+        requireScopeOwner(expected);
+        return serialize(async () => {
+          requireScopeOwner(expected);
+          const snapshot = await repository.mutate(expected.ownerKey, expected.projectId, before => {
+            if (!before.project) throw new SheetEditError('STALE_SHEET_EDIT', 'Проект больше не найден.');
+            requireScopeRevision(expected, before.project);
+            assertEditableHierarchy(before.project);
+            return undefined;
+          });
+          requireScopeOwner(expected);
+          const project = snapshot.project!;
+          return { projectVersion: project.version, localRevision: revision(project),
+            sheet: clone(project.sheets.find(sheet => sheet.id === expected.sheetId)!) };
         });
-        if (beforeSheet && current(startingOwner, epoch)) set(state => ({ historyBySheetId: { ...state.historyBySheetId,
-          [key]: { undo: [...(state.historyBySheetId[key]?.undo ?? []), beforeSheet!].slice(-historyLimit), redo: [] } } }));
+      },
+      saveDraftRun: async (scope, run, isCurrent) => {
+        const expected = { ...scope }, submitted = clone(run);
+        requireScopeOwner(expected);
+        if (submitted.projectId !== expected.projectId || submitted.sheetId !== expected.sheetId) {
+          throw new SheetEditError('STALE_SHEET_EDIT', 'Снимок относится к другому проекту или листу.');
+        }
+        await serialize(async () => {
+          requireScopeOwner(expected);
+          await repository.putDraftRun(expected.ownerKey, submitted, expected.localRevision,
+            () => current(expected.ownerKey, expected.generation) && (isCurrent?.() ?? true));
+          requireScopeOwner(expected);
+        });
       },
       undo: (projectId, sheetId) => historyAction(projectId, sheetId, 'undo'),
       redo: (projectId, sheetId) => historyAction(projectId, sheetId, 'redo'),
@@ -387,20 +481,29 @@ export function createProjectStore(options: ProjectStoreOptions) {
           const queued = await serialize(() => repository.loadOwner(owner));
           for (const queuedOp of queued.outbox) {
             if (!current(owner, epoch)) return;
-            const prepared = await serialize(async () => {
-              if (!current(owner, epoch)) return null;
-              return repository.mutate(owner, queuedOp.projectId, before => {
-                const op = before.operations.find(item => item.key === queuedOp.key);
-                if (!before.project || op?.kind !== 'SAVE_LOSS' || op.status === 'conflict'
-                  || op.expectedServerVersion !== null || op.submitted === true) return undefined;
-                // Persist before POST: a lost response must survive reload as an ambiguous create.
-                return { project: before.project, operations: before.operations.map(item => item.key === op.key
-                  ? { ...item, submitted: true } : item) };
+            let prepared: ProjectSnapshot | null;
+            try {
+              prepared = await serialize(async () => {
+                if (!current(owner, epoch)) return null;
+                return repository.mutate(owner, queuedOp.projectId, before => {
+                  const op = before.operations.find(item => item.key === queuedOp.key);
+                  if (!before.project || !op || op.status === 'conflict') return undefined;
+                  assertEditableHierarchy(before.project);
+                  if (op.kind !== 'SAVE_LOSS' || op.expectedServerVersion !== null || op.submitted === true) return undefined;
+                  // Persist before POST: a lost response must survive reload as an ambiguous create.
+                  return { project: before.project, operations: before.operations.map(item => item.key === op.key
+                    ? { ...item, submitted: true } : item) };
+                });
               });
-            });
+            } catch (error) {
+              if (!current(owner, epoch)) return;
+              set({ error: error instanceof Error ? error : new Error('Ошибка подготовки синхронизации.') });
+              break;
+            }
             if (!current(owner, epoch)) return;
-            const op = prepared?.operations.find(item => item.key === queuedOp.key);
-            const project = prepared?.project;
+            if (!prepared) continue;
+            const op = prepared.operations.find(item => item.key === queuedOp.key);
+            const project = prepared.project;
             if (!op || op.status === 'conflict' || !project) continue;
             const requestLosses = clone(project.losses), requestLossOps = clone(lossOperations(prepared.operations));
             const requestLossGenerations = clone(prepared.lossGenerations);
@@ -520,6 +623,7 @@ export function createProjectStore(options: ProjectStoreOptions) {
       },
       resolveLossConflict: async (id, lossId, decision) => {
         requireIdleSync();
+        requireWritable();
         const { owner, epoch } = context();
         checkedLossRevision(get().outbox, id, lossId, decision.operationRevision, decision.operationIdempotencyKey);
         const { server, loss } = await readServerLoss(owner, epoch, id, lossId);
@@ -530,7 +634,9 @@ export function createProjectStore(options: ProjectStoreOptions) {
           requireCurrent(owner, epoch); requireIdleSync();
           const snapshot = await repository.mutate(owner, id, before => {
             requireCurrent(owner, epoch); requireIdleSync();
+            requireWritable();
             if (!before.project) throw new Error('Проект больше не найден в локальном хранилище.');
+            assertEditableHierarchy(before.project);
             const operation = checkedLossRevision(before.operations, id, lossId, decision.operationRevision, decision.operationIdempotencyKey);
             const next = clone(before.project), meta = metadata(before.project, owner);
             const localRevision = meta.localRevision + 1;

@@ -1,0 +1,36 @@
+// @vitest-environment jsdom
+import 'fake-indexeddb/auto';
+import '@testing-library/jest-dom/vitest';
+import {afterEach,beforeAll,expect,it,vi} from 'vitest';
+import {cleanup,fireEvent,render,screen,within,waitFor} from '@testing-library/react';
+import {App} from '../App';
+import {createClientStores} from '../store/clientStores';
+import {createEmptyProject,createEmptySheet} from '../data/defaultConfigs';
+import type {ClientStores} from './types';
+const opened:ClientStores[]=[];
+beforeAll(()=>{HTMLDialogElement.prototype.showModal=function(){this.open=true;};HTMLDialogElement.prototype.close=function(){this.open=false;};});
+afterEach(()=>{cleanup();opened.splice(0).forEach(store=>store.close());history.replaceState(null,'','/');vi.restoreAllMocks();});
+it('uses the original seven menus, Excel sheet tabs and a separate metrics screen',async()=>{
+ const stores=await createClientStores({databaseName:`original-nav-${crypto.randomUUID()}`});opened.push(stores);
+ await stores.useAuthStore.getState().enterGuest();await waitFor(()=>expect(stores.useProjectStore.getState().loading).toBe(false));
+ const project=createEmptyProject('original','guest');project.sheets.push(createEmptySheet('variant','Вариант 2'));await stores.useProjectStore.getState().openProject(project);
+ history.replaceState({pfNavigationIndex:0,preserved:'metadata'},'',`/#project=${project.id}&sheet=${project.activeSheetId}&view=editor`);
+ render(<App stores={stores}/>);await screen.findByRole('region',{name:'Холст процесса'},{timeout:10000});
+ const menu=screen.getByRole('navigation',{name:'Главное меню'});
+ for(const title of ['Файл','Правка','Вставка','Формат','Параметры'])expect(within(menu).getByText(title,{exact:true})).toBeTruthy();
+ expect(within(menu).getByRole('button',{name:'О программе'})).toBeTruthy();
+ expect(screen.getByRole('tablist',{name:'Листы проекта'})).toBeTruthy();
+ fireEvent.click(screen.getByRole('tab',{name:'Вариант 2'}));await waitFor(()=>expect(location.hash).toContain('sheet=variant'));
+ expect(screen.getByRole('button',{name:'+ Новый лист'})).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'КПСЦ'}));expect(location.hash).toContain('view=vsm');
+ fireEvent.click(screen.getByRole('button',{name:'Увеличить масштаб'}));fireEvent.click(screen.getByRole('button',{name:'Увеличить масштаб'}));const kpscScale=Number(document.querySelector('.process-canvas > g')?.getAttribute('transform')?.match(/scale\(([^)]+)/)?.[1]);expect(kpscScale).toBeGreaterThan(0);
+ fireEvent.click(screen.getByRole('button',{name:'Схема'}));fireEvent.click(screen.getByRole('button',{name:'Увеличить масштаб'}));
+ expect(document.querySelector('.process-canvas > g')?.getAttribute('transform')).toContain('scale(1.1)');
+ fireEvent.click(screen.getByRole('button',{name:'КПСЦ'}));expect(Number(document.querySelector('.process-canvas > g')?.getAttribute('transform')?.match(/scale\(([^)]+)/)?.[1])).toBe(kpscScale);
+ fireEvent.click(within(menu).getByRole('button',{name:'Метрики'}));
+ expect(await screen.findByRole('button',{name:/К схеме/})).toBeTruthy();
+ expect(screen.queryByRole('tablist',{name:'Листы проекта'})).toBeNull();
+ expect(screen.queryByRole('tablist',{name:'Задачи листа'})).toBeNull();
+ expect(history.state.preserved).toBe('metadata');
+ fireEvent.click(screen.getByRole('button',{name:/К схеме/}));expect(await screen.findByRole('region',{name:'Холст процесса'})).toBeTruthy();
+});

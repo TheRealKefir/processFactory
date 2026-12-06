@@ -1,4 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { WorkspaceMenu as Menu } from './app/WorkspaceMenu';
+import type { AnalysisSection } from './types/workspaceUi';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import type { ClientStores } from './app/types';
 import { compactAnalysisSnapshot } from './api/runDto';
 import { analyzeSheet } from './engine/index';
@@ -9,7 +11,7 @@ import { AuthScreen } from './features/auth/AuthScreen';
 import { ProjectsScreen } from './features/projects/ProjectsScreen';
 import { MapProblemDialog, type MapProblemGuard } from './features/editor/MapProblemDialog';
 import { createMapProblem, mapObjectTitle, type MapProblemContext } from './features/editor/mapProblems';
-import { addElement, deleteElement, duplicateSelection, labels, type ElementKind } from './features/editor/model';
+import { duplicateSelection, labels, type ElementKind } from './features/editor/model';
 import type { MetricsDraftCache } from './features/metrics/types';
 import { NumericDraftProvider, type SharedNumericDraft } from './components/NumericField';
 import type { DraftRun } from './storage/indexedDb';
@@ -18,6 +20,11 @@ import { Dialog } from './components/Dialog';
 import { SettingsDialog } from './app/SettingsDialog';
 import { LossConflictDialog } from './app/LossConflictDialog';
 import { TeamDialog } from './app/TeamDialog';
+import { validateHierarchy } from './hierarchy/validation';
+import { checkpointHierarchyEntry, type HierarchyHistoryTicket } from './app/hierarchyHistory';
+import { createHierarchySession, type HierarchyHistory } from './features/editor/useHierarchyNavigation';
+import { SheetEditError, type SheetEditScope } from './store/hierarchyEditing';
+import { canonicalJsonBytes } from './app/canonicalJsonBytes';
 const LazyEditorView = lazy(() => import('./features/editor/EditorView').then(module => ({ default: module.EditorView })));
 const LazyMetricsView = lazy(() => import('./features/metrics/MetricsView').then(module => ({ default: module.MetricsView })));
 const RouteLoading = () => <div className="notice" role="status">Открывается раздел…</div>;
@@ -25,10 +32,12 @@ const EditorView = (props: ComponentProps<typeof LazyEditorView>) => <Suspense f
 const MetricsView = (props: ComponentProps<typeof LazyMetricsView>) => <Suspense fallback={<RouteLoading />}><LazyMetricsView {...props} /></Suspense>;
 function route(){const p=new URLSearchParams(location.hash.slice(1));return{project:p.get('project'),sheet:p.get('sheet'),view:p.get('view')??'projects',tab:(p.get('tab')??'summary') as MetricsTab};}
 type AppViewport = { x: number; y: number; scale: number };
+const viewportKey=(sheetId:string,view:'editor'|'vsm')=>`${sheetId}:${view}`;
 type SpotlightOrigin = {
   projectId: string;
   sheetId: string;
   tab: MetricsTab;
+  analysisSection?: AnalysisSection;
   slice: string;
   scrollY: number;
   viewport: AppViewport;
@@ -42,24 +51,57 @@ function historySpotlightOrigin(): SpotlightOrigin | null {
   return value && typeof value.projectId === 'string' && typeof value.sheetId === 'string' ? value : null;
 }
 const SPOTLIGHT_VIEW_LEVEL_CHANGE = Symbol('spotlight-view-level-change');
-function Menu({title,children}:{title:string;children:ReactNode}){return <details className="menu" onKeyDown={e=>{const controls=[...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();e.currentTarget.open=true;const i=controls.indexOf(document.activeElement as HTMLButtonElement);controls[(i+(e.key==='ArrowDown'?1:-1)+controls.length)%controls.length]?.focus();}}}><summary>{title}</summary><div className="menu-content" onClick={e=>{if((e.target as HTMLElement).closest('button'))e.currentTarget.closest('details')?.removeAttribute('open');}}>{children}</div></details>;}
-export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:ClientStores;onDraftValidityChange?:(valid:boolean)=>void;onReloadSafetyChange?:(safe:boolean)=>void}){const auth=stores.useAuthStore();const state=stores.useProjectStore();const [nav,setNav]=useState(route),[commandsOpen,setCommandsOpen]=useState(false),[selection,setSelection]=useState<string[]>([]),[dialog,setDialog]=useState<'shift'|'finance'|'project'|'about'|'templates'|'sheet'|'team'|'sync'|'snapshots'|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[invalidDrafts,setInvalidDrafts]=useState<Set<string>>(()=>new Set()),[sheetName,setSheetName]=useState(''),[initialLoss,setInitialLoss]=useState<string|undefined>(),[viewports,setViewports]=useState<Record<string,AppViewport>>({});const [metricsSlices,setMetricsSlices]=useState<Record<string,string>>({});const [spotlightOrigin,setSpotlightOrigin]=useState<SpotlightOrigin|null>(()=>historySpotlightOrigin());const spotlightOriginRef=useRef<SpotlightOrigin|null>(spotlightOrigin);const [spotlightRestore,setSpotlightRestore]=useState<SpotlightOrigin|null>(null);const input=useRef<HTMLInputElement>(null);const draftOwner=useMemo(()=>({numeric:new Map<string,SharedNumericDraft>(),metrics:{numeric:new Map(),losses:new Map()} as MetricsDraftCache}),[auth.ownerKey]);const activeDraftOwner=useRef(draftOwner);activeDraftOwner.current=draftOwner;const numericDraftCache=draftOwner.numeric;const metricsDraftCache=draftOwner.metrics;const[localSnapshots,setLocalSnapshots]=useState<DraftRun[]>([]);const[copied,setCopied]=useState<{sheetId:string;id:string}|null>(null);const [checkerLevel,setCheckerLevel]=useState<ProcessSheet['viewLevel']>('stations');
+const IMPORT_CANCELLED = Symbol('cancelled-import-context');
+export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:ClientStores;onDraftValidityChange?:(valid:boolean)=>void;onReloadSafetyChange?:(safe:boolean)=>void}){const auth=stores.useAuthStore();const state=stores.useProjectStore();const [nav,setNav]=useState(route),[selection,setSelection]=useState<string[]>([]),[dialog,setDialog]=useState<'shift'|'finance'|'project'|'about'|'templates'|'sheet'|'team'|'sync'|'snapshots'|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[invalidDrafts,setInvalidDrafts]=useState<Set<string>>(()=>new Set()),[sheetName,setSheetName]=useState(''),[initialLoss,setInitialLoss]=useState<string|undefined>(),[viewports,setViewports]=useState<Record<string,AppViewport>>({});const [metricsSlices,setMetricsSlices]=useState<Record<string,string>>({});const [spotlightOrigin,setSpotlightOrigin]=useState<SpotlightOrigin|null>(()=>historySpotlightOrigin());const spotlightOriginRef=useRef<SpotlightOrigin|null>(spotlightOrigin);const [spotlightRestore,setSpotlightRestore]=useState<SpotlightOrigin|null>(null);const input=useRef<HTMLInputElement>(null);const draftOwner=useMemo(()=>({hierarchy:createHierarchySession(),numeric:new Map<string,SharedNumericDraft>(),metrics:{numeric:new Map(),losses:new Map()} as MetricsDraftCache}),[auth.ownerKey]);const activeDraftOwner=useRef(draftOwner);activeDraftOwner.current=draftOwner;const numericDraftCache=draftOwner.numeric;const metricsDraftCache=draftOwner.metrics;const[localSnapshots,setLocalSnapshots]=useState<DraftRun[]>([]);const[copied,setCopied]=useState<{sheetId:string;id:string}|null>(null);const [checkerLevel,setCheckerLevel]=useState<ProcessSheet['viewLevel']>('stations');
  const [mapProblem,setMapProblem]=useState<(MapProblemContext & {ownerKey:string|null})|null>(null);
  const mapProblemContext=useRef(mapProblem);mapProblemContext.current=mapProblem;
  const [problemNotice,setProblemNotice]=useState('');
  const mapProblemGuard=useRef<MapProblemGuard|null>(null);
  const currentHash=useRef(location.hash);
+ const [commandsOpen,setCommandsOpen]=useState(false);
+ const importSession=useRef(0);
+ useEffect(()=>{
+  const unsubscribe=stores.useProjectStore.subscribe((next,previous)=>{
+   // Observe even a batched owner ABA or same-owner initialize without exposing store internals.
+   if(next.ownerKey!==previous.ownerKey||next.loading&&(!previous.loading||next.projects!==previous.projects))importSession.current+=1;
+  });
+  return()=>{importSession.current+=1;unsubscribe();};
+ },[stores]);
  const navigationIndex=useRef(typeof history.state?.pfNavigationIndex==='number'?history.state.pfNavigationIndex:0);
  const ownerKeyRef=useRef(auth.ownerKey);
  const registerMapProblemGuard=useCallback((guard:MapProblemGuard|null)=>{mapProblemGuard.current=guard;},[]);
  const transition=useCallback((action:()=>void)=>{if(mapProblemGuard.current)mapProblemGuard.current(()=>{mapProblemGuard.current=null;setMapProblem(null);action();});else action();},[]);
+ const [hierarchyTraversal,setHierarchyTraversal]=useState(false);
+ const hierarchyPresenter=useRef<{ticket:HierarchyHistoryTicket;get:()=>HierarchyHistory|null}|null>(null);
+ const checkpointHierarchy=useRef(()=>{});
+ const editorCommands=useRef<{remove:()=>void;flat?:(level:ProcessSheet['viewLevel'])=>void;insert?:(kind:ElementKind)=>void}|null>(null);
+ const registerEditorCommands=useCallback((commands:{remove:()=>void;flat?:(level:ProcessSheet['viewLevel'])=>void;insert?:(kind:ElementKind)=>void}|null)=>{editorCommands.current=commands;},[]);
  const selected=selection.at(-1)??null;
  const setSelected=useCallback((id:string|null,additive=false)=>transition(()=>setSelection(before=>id===null?[]:additive?(before.includes(id)?before.filter(item=>item!==id):[...before,id]):[id])),[transition]);
- useEffect(()=>{if(ownerKeyRef.current===auth.ownerKey)return;ownerKeyRef.current=auth.ownerKey;setPendingLocalActions(0);mapProblemGuard.current=null;setMapProblem(null);setDialog(null);setSelection([]);setNotice('');setProblemNotice('');setInvalidDrafts(new Set());setUnsafeReloadScopes(new Set());setLocalSnapshots([]);setCopied(null);setMetricsSlices({});spotlightOriginRef.current=null;setSpotlightOrigin(null);setSpotlightRestore(null);},[auth.ownerKey]);
- const project=state.projects[nav.project??''];const sheet=project?.sheets.find(s=>s.id===nav.sheet)??project?.sheets.find(s=>s.id===project.activeSheetId)??project?.sheets[0];const readOnly=auth.user?.role==='checker';
+ useEffect(()=>{if(ownerKeyRef.current===auth.ownerKey)return;ownerKeyRef.current=auth.ownerKey;setPendingLocalActions(0);mapProblemGuard.current=null;setMapProblem(null);setDialog(null);setSelection([]);setNotice('');setProblemNotice('');setInvalidDrafts(new Set());setUnsafeReloadScopes(new Set());setLocalSnapshots([]);setCopied(null);setViewports({});setMetricsSlices({});spotlightOriginRef.current=null;setSpotlightOrigin(null);setSpotlightRestore(null);},[auth.ownerKey]);
+ const project=state.projects[nav.project??''];const sheet=project?.sheets.find(s=>s.id===nav.sheet)??project?.sheets.find(s=>s.id===project.activeSheetId)??project?.sheets[0];
+ const hierarchyRecovery=useMemo(()=>project?.sheets.map(item=>({sheet:item,validation:validateHierarchy(item)})).find(item=>!item.validation.isValid),[project]);
+ const readOnly=auth.user?.role==='checker'||!!hierarchyRecovery;
  const activeDraftPrefix=project&&sheet?`${project.id}:${sheet.id}:`:null;
  const activeNumericDirty=!!activeDraftPrefix&&[...numericDraftCache,...metricsDraftCache.numeric].some(([id,draft])=>id.startsWith(activeDraftPrefix)&&draft.dirty);
  const draftValid=!activeDraftPrefix||(!activeNumericDirty&&![...invalidDrafts].some(id=>id.startsWith(activeDraftPrefix)));
+ const snapshotContext=useMemo(()=>({projectId:project?.id,sheetId:sheet?.id}),[draftOwner,project?.id,sheet?.id]);
+ const activeSnapshotContext=useRef(snapshotContext);activeSnapshotContext.current=snapshotContext;
+ const snapshotDraftValid=useRef(draftValid);snapshotDraftValid.current=draftValid;
+ const editScope=useMemo(()=>project&&sheet?state.captureSheetEdit(project.id,sheet.id):undefined,[project,sheet,state.captureSheetEdit]);
+ const hierarchyScopeKey=JSON.stringify([auth.ownerKey,editScope?.generation??0,project?.id??'',sheet?.id??'']);
+ const entryHash=currentHash.current,entryIndex=navigationIndex.current;
+ const hierarchyEntryTicket=useMemo(()=>({scope:hierarchyScopeKey,index:entryIndex,hash:entryHash}),[hierarchyScopeKey,entryIndex,entryHash]);
+ const registerHierarchyPresentation=useCallback((get:(()=>HierarchyHistory|null)|null)=>{
+  if(get)hierarchyPresenter.current={ticket:hierarchyEntryTicket,get};
+  else if(hierarchyPresenter.current?.ticket===hierarchyEntryTicket)hierarchyPresenter.current=null;
+ },[hierarchyEntryTicket]);
+ const persistHierarchy=(ticket:HierarchyHistoryTicket,value:HierarchyHistory)=>{
+  if(ticket.scope!==hierarchyScopeKey||activeDraftOwner.current!==draftOwner||activeSnapshotContext.current!==snapshotContext||stores.useAuthStore.getState().ownerKey!==auth.ownerKey||!project||!sheet)return;
+  try{const current=stores.useProjectStore.getState().captureSheetEdit(project.id,sheet.id);if(current.ownerKey!==auth.ownerKey||current.generation!==editScope?.generation)return;}catch{return;}
+  checkpointHierarchyEntry(ticket,value);
+ };
+ checkpointHierarchy.current=()=>{const current=hierarchyPresenter.current,value=current?.get();if(current&&value)persistHierarchy(current.ticket,value);};
  const [unsafeReloadScopes,setUnsafeReloadScopes]=useState<Set<string>>(()=>new Set());
  const [pendingLocalActions,setPendingLocalActions]=useState(0);
  const trackLocalAction=useCallback(async <T,>(action:()=>T|Promise<T>):Promise<T>=>{
@@ -91,7 +133,14 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
  const resetDrafts=()=>setInvalidDrafts(new Set());
  const requireServer=()=>{if(stores.useAuthStore.getState().status!=='authenticated'||!stores.useProjectStore.getState().online)throw new Error('Подключитесь к сети и восстановите сессию команды для этого действия.');};
  const canUseServer=auth.status==='authenticated'&&state.online;
- const navigate=(patch:Partial<ReturnType<typeof route>>)=>transition(()=>{const next={...nav,...patch};const nextOrigin=next.view==='editor'?spotlightOriginRef.current:null;const params=new URLSearchParams();Object.entries(next).forEach(([k,v])=>{if(v)params.set(k,v);});const hash='#'+params.toString();if(hash!==currentHash.current){navigationIndex.current+=1;history.pushState({...history.state,pfNavigationIndex:navigationIndex.current,pfSpotlightOrigin:nextOrigin},'',hash);currentHash.current=hash;}if(next.view!=='editor'&&spotlightOriginRef.current){spotlightOriginRef.current=null;setSpotlightOrigin(null);setSpotlightRestore(null);}setNav(next);});
+ const navigate=(patch:Partial<ReturnType<typeof route>>)=>transition(()=>{
+  checkpointHierarchy.current();setHierarchyTraversal(false);const next={...nav,...patch};
+  const nextOrigin=next.view==='editor'?spotlightOriginRef.current:null;
+  const params=new URLSearchParams();Object.entries(next).forEach(([key,value])=>{if(value)params.set(key,value);});const hash='#'+params.toString();
+  if(hash!==currentHash.current){navigationIndex.current+=1;history.pushState({...history.state,pfNavigationIndex:navigationIndex.current,pfSpotlightOrigin:nextOrigin},'',hash);currentHash.current=hash;}
+  if(next.view!=='editor'&&spotlightOriginRef.current){spotlightOriginRef.current=null;setSpotlightOrigin(null);setSpotlightRestore(null);}setNav(next);
+ });
+
  useEffect(()=>{
   history.replaceState({...history.state,pfNavigationIndex:navigationIndex.current},'');
   let restoring: {delta:number;hash:string;index:number}|null=null;
@@ -101,7 +150,7 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
    if(restoring){
     if(nextHash!==restoring.hash||nextIndex!==restoring.index)return;
     const {delta}=restoring;restoring=null;
-    transition(()=>history.go(-delta));
+    transition(()=>{checkpointHierarchy.current();history.go(-delta);});
     return;
    }
    if(nextHash===currentHash.current&&nextIndex===navigationIndex.current)return;
@@ -119,7 +168,7 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
    else if(previousOrigin&&nextRoute.view==='metrics'&&nextRoute.project===previousOrigin.projectId&&nextRoute.sheet===previousOrigin.sheetId)setSpotlightRestore(previousOrigin);
    else setSpotlightRestore(null);
    spotlightOriginRef.current=nextOrigin;setSpotlightOrigin(nextOrigin);
-   navigationIndex.current=nextIndex;currentHash.current=nextHash;setNav(nextRoute);
+   navigationIndex.current=nextIndex;currentHash.current=nextHash;setHierarchyTraversal(true);setNav(nextRoute);
   };
   window.addEventListener('popstate',change);window.addEventListener('hashchange',change);
   return()=>{window.removeEventListener('popstate',change);window.removeEventListener('hashchange',change);};
@@ -132,29 +181,63 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
  const open=async(doc:ProjectDocument)=>{await stores.useProjectStore.getState().openProject(doc);navigate({project:doc.id,sheet:doc.activeSheetId,view:'editor'});setSelected(null);resetDrafts();};
  const create=async(name='Новый процесс')=>{if(readOnly)throw new Error('Редактирование недоступно в режиме просмотра.');if(auth.status!=='guest')requireServer();const doc=auth.status==='guest'?createEmptyProject(crypto.randomUUID(),'guest',name,new Date().toISOString()):await stores.api.createProject(name);await open(doc);};
  useEffect(()=>{if(!nav.project||project||state.loading||!auth.ownerKey)return;if(auth.status==='authenticated')void stores.api.getProject(nav.project).then(open).catch(e=>setError(e.message));},[nav.project,auth.ownerKey,state.loading]);
- const edit=(fn:(s:ProcessSheet)=>void):Promise<void>=>trackLocalAction(async()=>{if(!project||!sheet||readOnly)throw new Error('Редактирование недоступно в режиме просмотра.');try{await stores.useProjectStore.getState().editSheet(project.id,sheet.id,current=>{const level=current.viewLevel;fn(current);if(transientStepSpotlight&&current.viewLevel!==level)throw SPOTLIGHT_VIEW_LEVEL_CHANGE;});}catch(error){if(error===SPOTLIGHT_VIEW_LEVEL_CHANGE){setNotice('Режим детализации временный до возврата из подсветки.');return;}throw error;}setNotice('Изменения сохранены локально.');});
- const copy=()=>{if(selected&&sheet){setCopied({sheetId:sheet.id,id:selected});setNotice('Объект скопирован.');}};
- const paste=()=>{if(!copied||!sheet||copied.sheetId!==sheet.id||readOnly)return;const id=crypto.randomUUID();run(async()=>{await edit(s=>{duplicateSelection(s,copied.id,id);});setSelected(id);});};
- const deleteSelected=()=>{if(!selection.length||readOnly)return;if(confirm('Удалить выбранные объекты вместе со связями?'))run(async()=>{await edit(s=>{selection.forEach(id=>deleteElement(s,id));});setSelected(null);});};
+ const edit=(fn:(s:ProcessSheet)=>void,scope?:SheetEditScope):Promise<void>=>trackLocalAction(async()=>{if(!project||!sheet||readOnly)throw new Error('Редактирование недоступно в режиме просмотра.');try{await stores.useProjectStore.getState().editSheet(project.id,sheet.id,current=>{const level=current.viewLevel;fn(current);if(transientStepSpotlight&&current.viewLevel!==level)throw SPOTLIGHT_VIEW_LEVEL_CHANGE;},scope);}catch(error){if(error===SPOTLIGHT_VIEW_LEVEL_CHANGE){setNotice('Режим детализации временный до возврата из подсветки.');return;}throw error;}setNotice('Изменения сохранены локально.');});
+ const copy=()=>{if(selected&&sheet){if(sheet.hierarchy?.containers.some(c=>c.id===selected)){setNotice('Копирование контейнера недоступно. Выберите производственный объект.');return;}setCopied({sheetId:sheet.id,id:selected});setNotice('Объект скопирован.');}};
+ const paste=()=>{if(!copied||!sheet||copied.sheetId!==sheet.id||readOnly)return;if(sheet.hierarchy?.containers.some(c=>c.id===selected)){setNotice('Вставка в контейнер через ярлык недоступна.');return;}const id=crypto.randomUUID(),scope=editScope;run(async()=>{await edit(s=>{duplicateSelection(s,copied.id,id);},scope);if(activeDraftOwner.current===draftOwner)setSelected(id);});};
+ const deleteSelected=()=>{if(!selection.length||readOnly)return;editorCommands.current?.remove();};
  const sheetChange=(id:string)=>transition(()=>{navigate({sheet:id});setSelected(null);resetDrafts();if(!readOnly&&project)run(()=>stores.useProjectStore.getState().setActiveSheet(project.id,id));});
  const exportJson=()=>{if(!project)return;const data=structuredClone(project);delete data.syncMetadata;const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`${project.name.replace(/[^\p{L}\p{N}_-]/gu,'_')}.json`;a.click();URL.revokeObjectURL(url);};
- const importFile=async(file:File)=>{if(readOnly)throw new Error('Редактирование недоступно в режиме просмотра.');if(auth.status!=='guest')requireServer();if(file.size>10*1024*1024)throw new Error('Файл JSON больше10 МБ.');const migration=migrateProjectDocument(JSON.parse(await file.text()));const doc=migration.document;if(!doc.sheets.length||doc.sheets.length>30)throw new Error('Проект должен содержать от1 до30 листов.');doc.sheets.forEach(s=>analyzeSheet(s));if(auth.status==='guest'){doc.id=crypto.randomUUID();doc.teamId='guest';doc.version=1;doc.updatedAt=new Date().toISOString();delete doc.syncMetadata;await open(doc);}else await open(await stores.api.createProject(doc.name,doc));setNotice('JSON импортирован. Проверьте диагностику схемы.');};
+ const importFile=async(file:File)=>{
+  const initial=stores.useProjectStore.getState(),owner=stores.useAuthStore.getState().ownerKey,session=importSession.current;
+  const sourceHash=location.hash,sourceIndex=navigationIndex.current,sourceProjectId=initial.activeProjectId;
+  const sourceProject=sourceProjectId?initial.projects[sourceProjectId]:undefined,sourceSheet=sourceProject?.sheets.find(item=>item.id===sourceProject.activeSheetId)??sourceProject?.sheets[0];
+  const sourceScope=sourceProject&&sourceSheet?initial.captureSheetEdit(sourceProject.id,sourceSheet.id):undefined;
+  const guest=auth.status==='guest';
+  const requireImportContext=(expectedProjectId=sourceProjectId)=>{
+   const current=stores.useProjectStore.getState(),currentAuth=stores.useAuthStore.getState();
+   if(importSession.current!==session||stores.useAuthStore.getState().ownerKey!==owner||current.ownerKey!==owner||current.activeProjectId!==expectedProjectId||location.hash!==sourceHash||navigationIndex.current!==sourceIndex)throw IMPORT_CANCELLED;
+   if(sourceScope){try{const latest=current.captureSheetEdit(sourceScope.projectId,sourceScope.sheetId);if(latest.generation!==sourceScope.generation||latest.ownerKey!==sourceScope.ownerKey)throw IMPORT_CANCELLED;}catch{throw IMPORT_CANCELLED;}}
+   if(currentAuth.user?.role==='checker')throw new Error('Редактирование недоступно в режиме просмотра.');
+   if(!guest)requireServer();
+  };
+  try{
+  if(readOnly)throw new Error('Редактирование недоступно в режиме просмотра.');if(auth.status!=='guest')requireServer();
+  if(file.size>10*1024*1024)throw new Error('Файл JSON больше 10 МБ.');
+  const text=await file.text();requireImportContext();
+  const migration=migrateProjectDocument(JSON.parse(text)),doc=migration.document;
+  if(!doc.sheets.length||doc.sheets.length>30)throw new Error('Проект должен содержать от 1 до 30 листов.');
+  for(const item of doc.sheets){
+   const validation=validateHierarchy(item);
+   if(!validation.isValid)throw new Error(`Некорректная иерархия листа «${item.name}»: ${validation.diagnostics[0]?.messageRu??'Проверьте структуру.'}`);
+  }
+  if(guest){doc.id=crypto.randomUUID();doc.teamId='guest';doc.version=1;doc.updatedAt=new Date().toISOString();delete doc.syncMetadata;}
+  if(canonicalJsonBytes(doc)>2_000_000)throw new Error('Документ JSON превышает допустимый размер 2 000 000 байт.');
+  doc.sheets.forEach(item=>analyzeSheet(item));
+  requireImportContext();
+  const imported=guest?doc:await stores.api.createProject(doc.name,doc);requireImportContext();
+  await stores.useProjectStore.getState().openProject(imported);requireImportContext(imported.id);
+  navigate({project:imported.id,sheet:imported.activeSheetId,view:'editor'});setSelected(null);resetDrafts();
+  setNotice('JSON импортирован. Проверьте диагностику схемы.');
+  }catch(caught){if(caught!==IMPORT_CANCELLED)throw caught;}
+ };
+
  const logout=()=>{localStorage.removeItem('pf_guest');run(async()=>{await auth.logout();navigate({view:'projects',project:null,sheet:null});});};
  const addSheet=async(s=createEmptySheet(crypto.randomUUID(),`Лист ${(project?.sheets.length??0)+1}`))=>{if(!project)return;await stores.useProjectStore.getState().addSheet(project.id,s);sheetChange(s.id);};
  const focus=(id:string,targetSheetId=sheet?.id)=>{
   const targetSheet=project?.sheets.find(item=>item.id===targetSheetId);
   if(!targetSheet)return;
   const obj=targetSheet.nodes.find(n=>n.id===id)??targetSheet.groups.find(n=>n.id===id);
-  const defaultSpotlightViewport=obj?{x:100-obj.x,y:120-obj.y,scale:1}:viewports[targetSheet.id]??{x:20,y:20,scale:1};
+  const defaultSpotlightViewport=obj?{x:100-obj.x,y:120-obj.y,scale:1}:viewports[viewportKey(targetSheet.id,'editor')]??viewports[targetSheet.id]??{x:20,y:20,scale:1};
   if(nav.view==='metrics'&&project&&sheet){
    const active=document.activeElement;
-   const origin:SpotlightOrigin={projectId:project.id,sheetId:sheet.id,targetSheetId:targetSheet.id,tab:nav.tab,slice:metricsSlices[`${project.id}:${sheet.id}`]??'',scrollY:window.scrollY,viewport:viewports[sheet.id]??{x:20,y:20,scale:1},spotlightViewport:defaultSpotlightViewport,focusKey:active instanceof HTMLElement?active.dataset.spotlightOrigin??null:null,targetId:id};
+   const origin:SpotlightOrigin={projectId:project.id,sheetId:sheet.id,targetSheetId:targetSheet.id,tab:nav.tab,slice:metricsSlices[`${project.id}:${sheet.id}`]??'',scrollY:window.scrollY,viewport:viewports[viewportKey(sheet.id,'editor')]??viewports[sheet.id]??{x:20,y:20,scale:1},spotlightViewport:defaultSpotlightViewport,focusKey:active instanceof HTMLElement?active.dataset.spotlightOrigin??null:null,targetId:id};
    spotlightOriginRef.current=origin;setSpotlightOrigin(origin);
   }
   setSelected(id);navigate({view:'editor',sheet:targetSheet.id});
-  if(obj)setViewports(v=>({...v,[targetSheet.id]:defaultSpotlightViewport}));
+  if(obj)setViewports(v=>({...v,[viewportKey(targetSheet.id,'editor')]:defaultSpotlightViewport}));
  };
  const returnFromSpotlight=()=>transition(()=>{
+  checkpointHierarchy.current();
   const origin=spotlightOriginRef.current;if(!origin)return;
   const targetProject=stores.useProjectStore.getState().projects[origin.projectId];
   const targetSheet=targetProject?.sheets.find(item=>item.id===origin.sheetId);
@@ -164,7 +247,7 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
    const targetExists=focusedSheet&&[...focusedSheet.nodes,...focusedSheet.groups,...focusedSheet.edges,...focusedSheet.stickies].some(item=>item.id===origin.targetId);
    if(!targetExists)setNotice('Выбранный объект удалён. Открыт исходный лист.');
    setMetricsSlices(values=>({...values,[`${origin.projectId}:${origin.sheetId}`]:origin.slice}));
-   setViewports(values=>({...values,[origin.sheetId]:origin.viewport}));
+   setViewports(values=>({...values,[viewportKey(origin.sheetId,'editor')]:origin.viewport}));
    setSpotlightRestore(origin);
    nextRoute={project:origin.projectId,sheet:origin.sheetId,view:'metrics',tab:origin.tab};
   }else{
@@ -180,14 +263,14 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
  });
  useEffect(()=>{
   if(spotlightOrigin&&nav.project===spotlightOrigin.projectId&&nav.sheet===(spotlightOrigin.targetSheetId??spotlightOrigin.sheetId)&&nav.view==='editor'){
-   setSelected(spotlightOrigin.targetId);setViewports(values=>({...values,[spotlightOrigin.targetSheetId??spotlightOrigin.sheetId]:spotlightOrigin.spotlightViewport}));return;
+   setSelected(spotlightOrigin.targetId);setViewports(values=>({...values,[viewportKey(spotlightOrigin.targetSheetId??spotlightOrigin.sheetId,'editor')]:spotlightOrigin.spotlightViewport}));return;
   }
   const origin=spotlightRestore;
   if(!origin||nav.project!==origin.projectId||nav.sheet!==origin.sheetId||nav.view!=='metrics'||nav.tab!==origin.tab)return;
   setMetricsSlices(values=>({...values,[`${origin.projectId}:${origin.sheetId}`]:origin.slice}));
-  setViewports(values=>({...values,[origin.sheetId]:origin.viewport}));
+  setViewports(values=>({...values,[viewportKey(origin.sheetId,'editor')]:origin.viewport}));
   const restoreFocus=()=>{
-   const heading=document.querySelector<HTMLElement>('.mx-header h1');
+   const heading=document.querySelector<HTMLElement>('[data-workspace-heading]');
    if(!heading)return false;
    window.scrollTo(0,origin.scrollY);
    const selector=origin.focusKey?document.querySelector<HTMLElement>(`[data-spotlight-origin="${CSS.escape(origin.focusKey)}"]`):null;
@@ -200,10 +283,40 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
   observer.observe(document.body,{childList:true,subtree:true});
   return()=>observer.disconnect();
  },[nav.project,nav.sheet,nav.view,nav.tab,spotlightOrigin,spotlightRestore,setSelected]);
- const saveLocalSnapshot=async()=>{if(!project||!sheet||!auth.ownerKey)throw new Error('Сначала откройте проект.');if(!draftValid)throw new Error('Завершите ввод перед сохранением снимка.');const current=stores.useProjectStore.getState().projects[project.id]?.sheets.find(item=>item.id===sheet.id);if(!current)throw new Error('Лист не найден.');await stores.repository.putDraftRun(auth.ownerKey,{id:crypto.randomUUID(),projectId:project.id,sheetId:sheet.id,inputSnapshot:structuredClone(current),analysis:compactAnalysisSnapshot(analyzeSheet(current))});setNotice('Снимок расчёта сохранён локально. Серверная приёмка не выполнялась.');};
- const showLocalSnapshots=async()=>{if(!auth.ownerKey)return;setLocalSnapshots((await stores.repository.listDraftRuns(auth.ownerKey)).filter(item=>item.projectId===project?.id));setDialog('snapshots');};
+ const requireSnapshotContext=(scope:SheetEditScope)=>{
+  const current=stores.useProjectStore.getState().captureSheetEdit(scope.projectId,scope.sheetId);
+  if(current.ownerKey!==scope.ownerKey||current.generation!==scope.generation||stores.useAuthStore.getState().ownerKey!==scope.ownerKey||activeSnapshotContext.current!==snapshotContext)
+   throw new SheetEditError('STALE_SHEET_EDIT','Сессия или лист изменились. Повторите сохранение в текущем проекте.');
+  if(!snapshotDraftValid.current)throw new Error('Завершите ввод перед сохранением снимка.');
+  return current;
+ };
+ const saveLocalSnapshot=async()=>{
+  if(!project||!sheet||!auth.ownerKey)throw new Error('Сначала откройте проект.');
+  const initial=stores.useProjectStore.getState().captureSheetEdit(project.id,sheet.id);
+  requireSnapshotContext(initial);
+  await stores.useProjectStore.getState().waitForIdle();
+  const scope=requireSnapshotContext(initial),actions=stores.useProjectStore.getState();
+  const snapshot=await actions.readSheetSnapshot(scope);
+  requireSnapshotContext(initial);
+  await actions.saveDraftRun(scope,{id:crypto.randomUUID(),projectId:scope.projectId,sheetId:scope.sheetId,inputSnapshot:snapshot.sheet,analysis:compactAnalysisSnapshot(analyzeSheet(snapshot.sheet))},()=>{requireSnapshotContext(initial);return true;});
+  requireSnapshotContext(initial);
+  setNotice('Снимок расчёта сохранён локально. Серверная приёмка не выполнялась.');
+ };
+ const showLocalSnapshots=async()=>{
+  if(!auth.ownerKey||!project||!sheet)return;
+  const owner=auth.ownerKey,session=importSession.current,hash=location.hash,index=navigationIndex.current;
+  const initial=stores.useProjectStore.getState(),activeProjectId=initial.activeProjectId;
+  const scope=initial.captureSheetEdit(project.id,sheet.id);
+  const snapshots=await stores.repository.listDraftRuns(owner);
+  // Listing is read-only and remains available with numeric drafts. Only its
+  // captured lifetime/scope controls whether the asynchronous result may open UI.
+  const current=stores.useProjectStore.getState();
+  if(importSession.current!==session||activeSnapshotContext.current!==snapshotContext||stores.useAuthStore.getState().ownerKey!==owner||current.ownerKey!==owner||current.activeProjectId!==activeProjectId||location.hash!==hash||navigationIndex.current!==index)return;
+  try{const latest=current.captureSheetEdit(scope.projectId,scope.sheetId);if(latest.ownerKey!==scope.ownerKey||latest.generation!==scope.generation)return;}catch{return;}
+  setLocalSnapshots(snapshots.filter(item=>item.projectId===scope.projectId));setDialog('snapshots');
+ };
  const sync=()=>{requireServer();return stores.useProjectStore.getState().sync();};
- const saveRun=async()=>{requireServer();if(!project||!sheet)throw new Error('Сначала откройте лист.');if(!draftValid)throw new Error('Исправьте незавершённый ввод перед сохранением прогона.');await sync();const latest=stores.useProjectStore.getState().projects[project.id];if(!latest||latest.syncMetadata?.syncState==='conflict'||stores.useProjectStore.getState().outbox.some(op=>op.projectId===project.id))throw new Error('Сначала синхронизируйте проект и разрешите конфликты.');const current=latest.sheets.find(s=>s.id===sheet.id)!;return stores.api.createRun(latest.id,current,analyzeSheet(current,new Date().toISOString()),latest.version);};
+ const saveRun=async()=>{requireServer();if(!project||!sheet)throw new Error('Сначала откройте лист.');const scope=stores.useProjectStore.getState().captureSheetEdit(project.id,sheet.id);requireSnapshotContext(scope);await sync();requireSnapshotContext(scope);const actions=stores.useProjectStore.getState(),latest=actions.projects[project.id];if(!latest||latest.syncMetadata?.syncState==='conflict'||actions.outbox.some(op=>op.projectId===project.id))throw new Error('Сначала синхронизируйте проект и разрешите конфликты.');const snapshot=await actions.readSheetSnapshot(scope);requireSnapshotContext(scope);requireServer();return stores.api.createRun(project.id,snapshot.sheet,analyzeSheet(snapshot.sheet,new Date().toISOString()),snapshot.projectVersion);};
  const projectQueue=state.outbox.filter(operation=>operation.projectId===project?.id);const syncState=project?.syncMetadata?.syncState;const status=auth.status==='guest'?'Гостевой режим · сохранено локально':syncState==='conflict'?'Конфликт версий':auth.status==='offline'||!state.online?'Офлайн · локальная копия':projectQueue.length?`Ожидает отправки (${projectQueue.length})`:'Онлайн · синхронизировано';
  if(auth.status==='anonymous'||auth.status==='loading'&&!auth.ownerKey)return <AuthScreen stores={stores}/>;
  const versionError=state.error instanceof UnsupportedSchemaVersionError?state.error:auth.error instanceof UnsupportedSchemaVersionError?auth.error:null;
@@ -221,32 +334,34 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
   {error&&<div className="global-error" role="alert">{error}<button type="button" onClick={()=>setError('')}>Закрыть</button></div>}
   {versionRecovery}
   <div className="sr-only" role="status" aria-live="polite">{notice}</div>
+  <div className="workspace-shell">
+  <a className="ui-skip-link" href="#workspace-main" onClick={event=>{event.preventDefault();document.getElementById('workspace-main')?.focus();}}>К рабочей области</a>
   <header className="app-menu">
    <button className="brand-home" type="button" onClick={()=>navigate({view:'projects'})} aria-label="Мои проекты">Производство</button>
-   <button className="mobile-commands-toggle" type="button" aria-expanded={commandsOpen} onClick={()=>setCommandsOpen(value=>!value)}>Команды</button>
-   <nav className={commandsOpen?'commands-open':''} aria-label="Главное меню">
+   <button className="mobile-commands-toggle" type="button" aria-expanded={commandsOpen} aria-controls="app-commands" onClick={()=>setCommandsOpen(value=>!value)}>Команды</button>
+   <nav id="app-commands" className={commandsOpen?'commands-open':''} aria-label="Главное меню">
     <Menu title="Файл">
      <button type="button" disabled={readOnly||(auth.status!=='guest'&&!canUseServer)} onClick={()=>run(()=>create())}>Новый проект</button>
      <button type="button" onClick={()=>navigate({view:'projects'})}>Мои проекты</button>
      <button type="button" onClick={()=>setDialog('templates')}>Открыть шаблон</button>
      <button type="button" disabled={readOnly||(auth.status!=='guest'&&!canUseServer)} onClick={()=>input.current?.click()}>Импорт JSON</button>
      <button type="button" onClick={exportJson}>Экспорт JSON</button>
-     <button type="button" disabled={!draftValid} onClick={()=>run(saveLocalSnapshot)}>Сохранить снимок локально</button>
+     <button type="button" disabled={!draftValid||!!hierarchyRecovery} onClick={()=>run(saveLocalSnapshot)}>Сохранить снимок локально</button>
      <button type="button" onClick={()=>run(showLocalSnapshots)}>Локальные снимки</button>
      <button type="button" onClick={()=>window.print()}>Экспорт схемы и отчёта в PDF</button>
     </Menu>
     <Menu title="Правка">
-     <button type="button" disabled={readOnly} onClick={()=>run(()=>state.undo(project.id,sheet.id))}>Отменить</button>
-     <button type="button" disabled={readOnly} onClick={()=>run(()=>state.redo(project.id,sheet.id))}>Повторить</button>
+     <button type="button" disabled={readOnly||nav.view==='vsm'} onClick={()=>run(()=>state.undo(project.id,sheet.id))}>Отменить</button>
+     <button type="button" disabled={readOnly||nav.view==='vsm'} onClick={()=>run(()=>state.redo(project.id,sheet.id))}>Повторить</button>
      <button type="button" disabled={!selected} onClick={copy}>Копировать</button>
-     <button type="button" disabled={readOnly||!copied||copied.sheetId!==sheet.id} onClick={paste}>Вставить</button>
-     <button type="button" disabled={readOnly||!selected} onClick={deleteSelected}>Удалить</button>
+     <button type="button" disabled={readOnly||nav.view==='vsm'||!copied||copied.sheetId!==sheet.id} onClick={paste}>Вставить</button>
+     <button type="button" disabled={readOnly||!selected||nav.view==='metrics'||nav.view==='vsm'} onClick={deleteSelected}>Удалить</button>
     </Menu>
-    <Menu title="Вставка">{Object.entries(labels).map(([kind,label])=><button type="button" key={kind} disabled={readOnly} onClick={()=>{const id=crypto.randomUUID();run(()=>edit(current=>addElement(current,kind as ElementKind,id,current.groups.find(group=>group.id===selected)?.id??current.groups[0]?.id)));setSelected(id);}}>{label}</button>)}</Menu>
+    <Menu title="Вставка">{Object.entries(labels).map(([kind,label])=><button type="button" key={kind} disabled={readOnly||nav.view==='vsm'} onClick={()=>editorCommands.current?.insert?.(kind as ElementKind)}>{label}</button>)}</Menu>
     <Menu title="Формат">
-     <button type="button" disabled={readOnly} onClick={()=>run(()=>edit(current=>{[...current.nodes,...current.groups,...current.stickies].forEach(object=>{object.x=Math.round(object.x/20)*20;object.y=Math.round(object.y/20)*20;});}))}>Выровнять по сетке 20 px</button>
-     <button type="button" onClick={()=>readOnly?setCheckerLevel(value=>value==='stations'?'steps':'stations'):run(()=>edit(current=>{current.viewLevel=current.viewLevel==='stations'?'steps':'stations';}))}>Столы ↔ Шаги</button>
-     <button type="button" onClick={()=>setViewports(value=>({...value,[sheet.id]:{x:0,y:0,scale:1}}))}>Масштаб 100%</button>
+     <button type="button" disabled={readOnly||nav.view==='vsm'} onClick={()=>run(()=>edit(current=>{[...current.nodes,...current.groups,...current.stickies].forEach(object=>{object.x=Math.round(object.x/20)*20;object.y=Math.round(object.y/20)*20;});}))}>Выровнять по сетке 20 px</button>
+     <button type="button" disabled={nav.view==='metrics'||transientStepSpotlight} onClick={()=>editorCommands.current?.flat?.(sheet.viewLevel==='stations'?'steps':'stations')}>Столы ↔ Шаги</button>
+     <button type="button" onClick={()=>setViewports(value=>({...value,[viewportKey(sheet.id,nav.view==='vsm'?'vsm':'editor')]:{x:0,y:0,scale:1}}))}>Масштаб 100%</button>
     </Menu>
     <button type="button" className={nav.view==='metrics'?'menu-active':''} onClick={()=>navigate({view:'metrics'})}>Метрики</button>
     <Menu title="Параметры">
@@ -257,41 +372,43 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
    </nav>
    <div className="menu-right">
     <button type="button" className={`status ${syncState==='conflict'?'warning':'sync'}`} onClick={()=>setDialog('sync')}>{status}</button>
-    {auth.user?.role==='leader'&&<button type="button" disabled={!canUseServer} title={!canUseServer?'Для управления командой подключитесь к сети':undefined} onClick={()=>setDialog('team')}>Команда</button>}
-    <button type="button" onClick={()=>setDialog('project')} title={project.name}>{project.name}</button>
+    {auth.user?.role==='leader'&&<button type="button" disabled={!canUseServer} onClick={()=>setDialog('team')}>Команда</button>}
+    <button type="button" onClick={()=>setDialog('project')} title={project.name} aria-label={`Настройки проекта: ${project.name}`}>{project.name}</button>
     <button type="button" onClick={logout}>Выйти</button>
    </div>
   </header>
   {nav.view==='editor'&&spotlightOrigin&&<div className="notice"><button type="button" onClick={returnFromSpotlight}>{spotlightOrigin.tab==='losses'?'← Вернуться к 8D':'← Вернуться в Метрики'}</button></div>}
-  {readOnly&&<div className="notice">Только просмотр и приёмка. Редактирование доступно другим ролям команды.</div>}
+  {hierarchyRecovery?<div className="global-error" role="alert"><p>Иерархия листа «{hierarchyRecovery.sheet.name}» некорректна. Доступен просмотр для восстановления; редактирование и новые снимки недоступны.</p><p>{hierarchyRecovery.validation.diagnostics[0]?.messageRu}</p><button type="button" onClick={exportJson}>Экспорт исходного JSON</button></div>:readOnly&&<div className="notice">Только просмотр и приёмка. Редактирование доступно другим ролям команды.</div>}
   {problemNotice&&<p className="map-problem-save-notice" role="status">{problemNotice}</p>}
   {!draftValid&&<div className="notice warning" role="status">Есть незавершённый ввод. Показатели требуют применения корректных значений; приёмка недоступна.</div>}
-  <div className={`sheetbar ${nav.view==='metrics'?'metrics-sheetbar':''}`}>
-   <div className="sheet-tabs" role="tablist" aria-label="Листы проекта">
-    {project.sheets.map((item,index)=><button type="button" key={item.id} role="tab" aria-selected={item.id===sheet.id} tabIndex={item.id===sheet.id?0:-1} onKeyDown={event=>{
-     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-     event.preventDefault();
-     const target=event.key==='Home'?0:event.key==='End'?project.sheets.length-1:(index+(event.key==='ArrowRight'?1:-1)+project.sheets.length)%project.sheets.length;
-     sheetChange(project.sheets[target]!.id);
-     (event.currentTarget.parentElement?.children[target] as HTMLButtonElement|undefined)?.focus();
-    }} onClick={()=>sheetChange(item.id)}>{item.name}</button>)}
-   </div>
+  {nav.view!=='metrics'&&<div className="sheetbar">
+   <div className="sheet-tabs" role="tablist" aria-label="Листы проекта">{project.sheets.map((item,index)=><button type="button" key={item.id} role="tab" aria-selected={item.id===sheet.id} tabIndex={item.id===sheet.id?0:-1} onKeyDown={event=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();
+    const target=event.key==='Home'?0:event.key==='End'?project.sheets.length-1:(index+(event.key==='ArrowRight'?1:-1)+project.sheets.length)%project.sheets.length;
+    sheetChange(project.sheets[target]!.id);(event.currentTarget.parentElement?.children[target] as HTMLButtonElement|undefined)?.focus();
+   }} onClick={()=>sheetChange(item.id)}>{item.name}</button>)}</div>
    <button type="button" disabled={readOnly||project.sheets.length>=30} onClick={()=>run(()=>addSheet())}>+ Новый лист</button>
    <button type="button" onClick={()=>{setSheetName(sheet.name);setDialog('sheet');}}>Действия листа</button>
-   <div className="segmented"><button type="button" aria-pressed={nav.view==='editor'} onClick={()=>navigate({view:'editor'})}>Схема</button><button type="button" aria-pressed={nav.view==='vsm'} onClick={()=>navigate({view:'vsm'})}>КПСЦ</button></div>
-  </div>
+   <div className="segmented" aria-label="Отображение редактора"><button type="button" aria-pressed={nav.view==='editor'} onClick={()=>navigate({view:'editor'})}>Схема</button><button type="button" aria-pressed={nav.view==='vsm'} onClick={()=>navigate({view:'vsm'})}>КПСЦ</button></div>
+  </div>}
+  <main id="workspace-main" className="workspace-main" tabIndex={-1} aria-label={nav.view==='metrics'?'Метрики и Инфоцентр':'Редактор листа'}>
   {nav.view==='metrics'?<MetricsView
-   draftCache={metricsDraftCache} project={project} sheet={sheet} analysis={analysis} analyses={analyses} readOnly={readOnly}
+   draftCache={metricsDraftCache} project={project} sheet={sheet} analysis={analysis} analyses={analyses} readOnly={readOnly} recoveryReadOnly={!!hierarchyRecovery}
    role={auth.user?.role??'guest'} online={canUseServer} api={stores.api}
    activeSlice={metricsSlices[`${project.id}:${sheet.id}`]??''}
    onSliceChange={slice=>setMetricsSlices(values=>({...values,[`${project.id}:${sheet.id}`]:slice}))}
-   onEdit={edit} onSheetChange={sheetChange} onBack={()=>navigate({view:'editor'})} onFocus={focus}
+   onEdit={edit} editScope={editScope} onSheetChange={sheetChange} onBack={()=>navigate({view:'editor'})} onFocus={focus}
    onSaveLoss={loss=>trackLocalAction(()=>state.saveLoss(project.id,loss))} onDeleteLoss={id=>trackLocalAction(()=>state.deleteLoss(project.id,id))}
    onAddSheet={newSheet=>trackLocalAction(()=>addSheet(newSheet))}
    onSetBaseline={id=>readOnly?Promise.reject(new Error('Редактирование недоступно в режиме просмотра.')):trackLocalAction(()=>state.setCompareBaselineSheet(project.id,id))}
-   onSync={sync} onSaveRun={saveRun} initialLossId={initialLoss} activeTab={nav.tab}
-   onTabChange={tab=>navigate({tab})} onDraftValidityChange={reportMetricsDraft} onReloadSafetyChange={reportReloadSafety}
+   onSync={sync} onSaveRun={saveRun} initialLossId={initialLoss} activeTab={nav.tab} onTabChange={tab=>navigate({tab})} onOpenSheetSettings={section=>setDialog(section)}
+   onDraftValidityChange={reportMetricsDraft} onReloadSafetyChange={reportReloadSafety}
   />:<EditorView
+   key={JSON.stringify([auth.ownerKey,editScope?.generation,project.id,sheet.id])}
+   hierarchyEntryTicket={hierarchyEntryTicket} onHierarchyPresentation={value=>persistHierarchy(hierarchyEntryTicket,value)} onHierarchyTransition={transition} registerHierarchyPresentation={registerHierarchyPresentation}
+   historyTraversal={hierarchyTraversal} editScope={editScope} hierarchyCache={draftOwner.hierarchy} onReloadSafety={reportReloadSafety} registerCommands={registerEditorCommands}
+   onHierarchyHistory={(previous:HierarchyHistory,next:HierarchyHistory)=>transition(()=>{checkpointHierarchy.current();history.replaceState({...history.state,pfHierarchy:previous},'');navigationIndex.current+=1;history.pushState({...history.state,pfHierarchy:next,pfNavigationIndex:navigationIndex.current},'');})}
+   onHierarchyApply={(scope,intent,confirmed)=>trackLocalAction(async()=>{if(readOnly)throw new Error('Режим просмотра');const result=await stores.useProjectStore.getState().applyHierarchyCommand(scope,intent,confirmed);if(activeDraftOwner.current===draftOwner&&(result.status==='ready'||result.status==='noop'))setNotice('Сохранено локально · ожидает синхронизации.');return result;})}
    ownerKey={auth.ownerKey} projectId={project.id} draftStale={!draftValid}
    losses={project.losses} onOpenLoss={id=>{setInitialLoss(id);navigate({view:'metrics',tab:'losses'});}}
    numericDraftCache={numericDraftCache} numericDraftScope={`${project.id}:${sheet.id}:inspector`}
@@ -303,9 +420,11 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
    canPaste={!!copied&&copied.sheetId===sheet.id} onSheetChange={sheetChange} onEdit={edit}
    onUndo={()=>run(()=>state.undo(project.id,sheet.id))} onRedo={()=>run(()=>state.redo(project.id,sheet.id))}
    onLoss={id=>{if(readOnly||selection.length!==1)return;setMapProblem({projectId:project.id,sheetId:sheet.id,entityId:id,id:crypto.randomUUID(),ownerKey:auth.ownerKey});}}
-   onMetrics={()=>navigate({view:'metrics'})} onDraft={reportDraft}
-   viewport={viewports[sheet.id]??{x:20,y:20,scale:1}} onViewport={value=>setViewports(before=>({...before,[sheet.id]:value}))}
+   onViewChange={mode=>navigate({view:mode})} onMetrics={()=>navigate({view:'metrics',tab:'summary'})} onDraft={reportDraft}
+   viewport={viewports[viewportKey(sheet.id,nav.view==='vsm'?'vsm':'editor')]??(nav.view==='editor'?viewports[sheet.id]:undefined)??{x:20,y:20,scale:1}} onViewport={value=>setViewports(before=>({...before,[viewportKey(sheet.id,nav.view==='vsm'?'vsm':'editor')]:value}))}
   />}
+  </main>
+  </div>
   {mapProblem&&mapProblem.ownerKey===auth.ownerKey&&<MapProblemDialog
    key={`${mapProblem.ownerKey}:${mapProblem.projectId}:${mapProblem.sheetId}:${mapProblem.entityId}:${mapProblem.id}`}
    objectTitle={(()=>{const source=state.projects[mapProblem.projectId]?.sheets.find(item=>item.id===mapProblem.sheetId);return source?mapObjectTitle(source,mapProblem.entityId):undefined;})()}

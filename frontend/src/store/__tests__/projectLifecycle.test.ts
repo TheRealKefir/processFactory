@@ -35,8 +35,8 @@ it('removes only the selected local project and its outbox/draft runs, surviving
   const other = createEmptyProject('other', 'guest');
   other.sheets = [createEmptySheet('other-sheet', 'Другая')]; other.activeSheetId = 'other-sheet';
   await store.getState().openProject(other);
-  await repository.putDraftRun('guest', { id: 'run-p', projectId: 'p', sheetId: 'sheet_1', inputSnapshot: store.getState().projects.p!.sheets[0]! });
-  await repository.putDraftRun('guest', { id: 'run-other', projectId: 'other', sheetId: 'other-sheet', inputSnapshot: other.sheets[0]! });
+  await repository.putDraftRun('guest', { id: 'run-p', projectId: 'p', sheetId: 'sheet_1', inputSnapshot: store.getState().projects.p!.sheets[0]! }, 0);
+  await repository.putDraftRun('guest', { id: 'run-other', projectId: 'other', sheetId: 'other-sheet', inputSnapshot: other.sheets[0]! }, 0);
   await store.getState().removeProject('p');
   await store.getState().initialize('guest');
   expect(Object.keys(store.getState().projects)).toEqual(['other']);

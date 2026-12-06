@@ -1,0 +1,193 @@
+<?xml version='1.0' encoding='utf-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Definitions_SHGN" targetNamespace="urn:shgn">
+  <bpmn:process id="Process_SHGN" isExecutable="false">
+    <bpmn:laneSet id="Lanes">
+      <bpmn:lane id="L0" name="Кладовщик">
+        <bpmn:flowNodeRef>E1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T6</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T8</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>E2</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L1" name="Наладчик">
+        <bpmn:flowNodeRef>G1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T2</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L2" name="Оператор ЧПУ">
+        <bpmn:flowNodeRef>T3</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T4</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L3" name="Контролёр ОТК">
+        <bpmn:flowNodeRef>T5</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T7</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="E1" name="Задание на партию" />
+    <bpmn:task id="T1" name="Принять заготовки · У0" />
+    <bpmn:exclusiveGateway id="G1" name="Нужна переналадка?" />
+    <bpmn:task id="T2" name="Переналадка · У1" />
+    <bpmn:task id="T3" name="Обработать · У2" />
+    <bpmn:task id="T4" name="Передать на ОТК" />
+    <bpmn:task id="T5" name="Контроль · У3" />
+    <bpmn:exclusiveGateway id="G2" name="Деталь годна?" />
+    <bpmn:task id="T6" name="Передать на склад · У4" />
+    <bpmn:task id="T7" name="Оформить акт о браке" />
+    <bpmn:exclusiveGateway id="G3" name="Все детали обработаны?" />
+    <bpmn:task id="T8" name="Закрыть задание" />
+    <bpmn:endEvent id="E2" name="Партия сдана" />
+    <bpmn:sequenceFlow id="F0" sourceRef="E1" targetRef="T1" name="" />
+    <bpmn:sequenceFlow id="F1" sourceRef="T1" targetRef="G1" name="" />
+    <bpmn:sequenceFlow id="F2" sourceRef="G1" targetRef="T2" name="Да" />
+    <bpmn:sequenceFlow id="F3" sourceRef="G1" targetRef="T3" name="Нет" />
+    <bpmn:sequenceFlow id="F4" sourceRef="T2" targetRef="T3" name="" />
+    <bpmn:sequenceFlow id="F5" sourceRef="T3" targetRef="T4" name="" />
+    <bpmn:sequenceFlow id="F6" sourceRef="T4" targetRef="T5" name="" />
+    <bpmn:sequenceFlow id="F7" sourceRef="T5" targetRef="G2" name="" />
+    <bpmn:sequenceFlow id="F8" sourceRef="G2" targetRef="T6" name="Да" />
+    <bpmn:sequenceFlow id="F9" sourceRef="G2" targetRef="T7" name="Нет" />
+    <bpmn:sequenceFlow id="F10" sourceRef="T6" targetRef="G3" name="" />
+    <bpmn:sequenceFlow id="F11" sourceRef="T7" targetRef="G3" name="" />
+    <bpmn:sequenceFlow id="F12" sourceRef="G3" targetRef="T8" name="Да" />
+    <bpmn:sequenceFlow id="F13" sourceRef="G3" targetRef="T3" name="Нет" />
+    <bpmn:sequenceFlow id="F14" sourceRef="T8" targetRef="E2" name="" />
+  </bpmn:process>
+  <bpmn:collaboration id="Collaboration">
+    <bpmn:participant id="Participant" name="Механический участок" processRef="Process_SHGN" />
+    <bpmn:participant id="Customer" name="Заказчик — нефтедобывающая компания" />
+    <bpmn:messageFlow id="M1" sourceRef="Customer" targetRef="E1" name="Задание" />
+    <bpmn:messageFlow id="M2" sourceRef="E2" targetRef="Customer" name="Партия сдана" />
+  </bpmn:collaboration>
+  <bpmndi:BPMNDiagram id="Diagram">
+    <bpmndi:BPMNPlane id="Plane" bpmnElement="Collaboration">
+      <bpmndi:BPMNShape id="Shape_Customer" bpmnElement="Customer" isHorizontal="true">
+        <dc:Bounds x="20" y="20" width="1960" height="60" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_Participant" bpmnElement="Participant" isHorizontal="true">
+        <dc:Bounds x="20" y="120" width="1960" height="600" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L0" bpmnElement="L0" isHorizontal="true">
+        <dc:Bounds x="50" y="120" width="1930" height="150" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L1" bpmnElement="L1" isHorizontal="true">
+        <dc:Bounds x="50" y="270" width="1930" height="150" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L2" bpmnElement="L2" isHorizontal="true">
+        <dc:Bounds x="50" y="420" width="1930" height="150" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_L3" bpmnElement="L3" isHorizontal="true">
+        <dc:Bounds x="50" y="570" width="1930" height="150" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_E1" bpmnElement="E1" isHorizontal="true">
+        <dc:Bounds x="95" y="160" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T1" bpmnElement="T1" isHorizontal="true">
+        <dc:Bounds x="250" y="160" width="120" height="65" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_G1" bpmnElement="G1" isHorizontal="true">
+        <dc:Bounds x="405" y="310" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T2" bpmnElement="T2" isHorizontal="true">
+        <dc:Bounds x="560" y="310" width="120" height="65" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T3" bpmnElement="T3" isHorizontal="true">
+        <dc:Bounds x="715" y="460" width="120" height="65" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T4" bpmnElement="T4" isHorizontal="true">
+        <dc:Bounds x="870" y="460" width="120" height="65" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T5" bpmnElement="T5" isHorizontal="true">
+        <dc:Bounds x="1025" y="610" width="120" height="65" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_G2" bpmnElement="G2" isHorizontal="true">
+        <dc:Bounds x="1180" y="610" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T6" bpmnElement="T6" isHorizontal="true">
+        <dc:Bounds x="1335" y="160" width="120" height="65" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T7" bpmnElement="T7" isHorizontal="true">
+        <dc:Bounds x="1335" y="610" width="120" height="65" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_G3" bpmnElement="G3" isHorizontal="true">
+        <dc:Bounds x="1490" y="160" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_T8" bpmnElement="T8" isHorizontal="true">
+        <dc:Bounds x="1645" y="160" width="120" height="65" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_E2" bpmnElement="E2" isHorizontal="true">
+        <dc:Bounds x="1800" y="160" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_F0" bpmnElement="F0">
+        <di:waypoint x="145" y="185.0" />
+        <di:waypoint x="250" y="192.5" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F1" bpmnElement="F1">
+        <di:waypoint x="370" y="192.5" />
+        <di:waypoint x="405" y="335.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F2" bpmnElement="F2">
+        <di:waypoint x="455" y="335.0" />
+        <di:waypoint x="560" y="342.5" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F3" bpmnElement="F3">
+        <di:waypoint x="455" y="335.0" />
+        <di:waypoint x="715" y="492.5" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F4" bpmnElement="F4">
+        <di:waypoint x="680" y="342.5" />
+        <di:waypoint x="715" y="492.5" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F5" bpmnElement="F5">
+        <di:waypoint x="835" y="492.5" />
+        <di:waypoint x="870" y="492.5" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F6" bpmnElement="F6">
+        <di:waypoint x="990" y="492.5" />
+        <di:waypoint x="1025" y="642.5" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F7" bpmnElement="F7">
+        <di:waypoint x="1145" y="642.5" />
+        <di:waypoint x="1180" y="635.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F8" bpmnElement="F8">
+        <di:waypoint x="1230" y="635.0" />
+        <di:waypoint x="1335" y="192.5" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F9" bpmnElement="F9">
+        <di:waypoint x="1230" y="635.0" />
+        <di:waypoint x="1335" y="642.5" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F10" bpmnElement="F10">
+        <di:waypoint x="1455" y="192.5" />
+        <di:waypoint x="1490" y="185.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F11" bpmnElement="F11">
+        <di:waypoint x="1455" y="642.5" />
+        <di:waypoint x="1490" y="185.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F12" bpmnElement="F12">
+        <di:waypoint x="1540" y="185.0" />
+        <di:waypoint x="1645" y="192.5" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F13" bpmnElement="F13">
+        <di:waypoint x="1515.0" y="210" />
+        <di:waypoint x="1515.0" y="705" />
+        <di:waypoint x="775.0" y="705" />
+        <di:waypoint x="775.0" y="525" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_F14" bpmnElement="F14">
+        <di:waypoint x="1765" y="192.5" />
+        <di:waypoint x="1800" y="185.0" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_M1" bpmnElement="M1">
+        <di:waypoint x="120" y="80" />
+        <di:waypoint x="120" y="160" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_M2" bpmnElement="M2">
+        <di:waypoint x="1840" y="160" />
+        <di:waypoint x="1840" y="80" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createEmptySheet } from '../../data/defaultConfigs';
 import { addElement, deleteElement, connectElements, duplicateSelection } from './model';
 describe('editor graph mutations', () => {
- it('removes connected edges and grouped steps atomically', () => { const s=createEmptySheet('a'); const g=addElement(s,'group','g'); addElement(s,'step','child',g); connectElements(s,'g',s.nodes[0]!.id,'extra'); deleteElement(s,'g'); expect(s.groups).toHaveLength(0); expect(s.nodes.some(n=>n.id==='child')).toBe(false); expect(s.edges.some(e=>e.id==='extra')).toBe(false); });
+ it('removes connected edges and grouped steps atomically', () => { const s=createEmptySheet('a'); const g=addElement(s,'group','g'); addElement(s,'step','child',g); addElement(s,'operation','op'); connectElements(s,'g','op','extra'); deleteElement(s,'g'); expect(s.groups).toHaveLength(0); expect(s.nodes.some(n=>n.id==='child')).toBe(false); expect(s.edges.some(e=>e.id==='extra')).toBe(false); });
  it('adds real nodes without inventing finite stock or unknown time', () => { const s=createEmptySheet('a'); addElement(s,'warehouse','w'); expect(s.nodes.find(n=>n.id==='w')?.stockQty).toBeUndefined(); addElement(s,'machine','m'); expect(s.nodes.find(n=>n.id==='m')?.timeValue).toBeNull(); });
  it('copies groups with new child IDs and preserves existing nodes', () => { const s=createEmptySheet('a'); addElement(s,'group','g'); addElement(s,'step','st','g'); const originalNodes=structuredClone(s.nodes); duplicateSelection(s,'g','copy'); expect(s.groups.map(g=>g.id)).toEqual(['g','copy']); const child=s.nodes.find(n=>n.stationGroupId==='copy'); expect(child).toBeDefined(); expect(child?.id).not.toBe('st'); expect(s.nodes.slice(0,originalNodes.length)).toEqual(originalNodes); });
  it('uses fresh UUID child IDs on repeated group copies and remaps only internal dependencies', () => {
@@ -87,4 +87,19 @@ describe('editor graph mutations', () => {
   expect(sheet.nodes.filter(node=>node.stationGroupId==='copy').map(node=>node.stepNo)).toEqual([1,3,4,5]);
  });
  it('rejects self-edges and duplicate links', () => { const s=createEmptySheet('a'); expect(()=>connectElements(s,'x','x','e')).toThrow(); expect(()=>connectElements(s,s.edges[0]!.from,s.edges[0]!.to,'e')).toThrow(); });
+ it.each(['missing', 'edge', 'step', 'ref', 'sticky'] as const)('rejects a %s as a material-flow endpoint', kind => {
+  const sheet = createEmptySheet('a');
+  addElement(sheet, 'group', 'station');
+  const endpoint = kind === 'missing' ? 'missing'
+   : kind === 'edge' ? sheet.edges[0]!.id
+   : kind === 'step' ? addElement(sheet, 'step', 'step', 'station')
+   : kind === 'ref' ? addElement(sheet, 'ref', 'ref')
+   : (sheet.stickies.push({ id: 'sticky', x: 0, y: 0, text: 'note' }), 'sticky');
+  expect(() => connectElements(sheet, 'station', endpoint, 'new-edge')).toThrow();
+  expect(sheet.edges.some(edge => edge.id === 'new-edge')).toBe(false);
+ });
+ it('rejects a connection ID that collides with an existing node', () => {
+  const sheet = createEmptySheet('a');
+  expect(() => connectElements(sheet, sheet.nodes[0]!.id, sheet.nodes[1]!.id, sheet.nodes[2]!.id)).toThrow();
+ });
 });

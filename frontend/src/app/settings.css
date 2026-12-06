@@ -1,0 +1,32 @@
+.settings-dialog { inline-size: 800px; }
+.settings-layout { display: grid; grid-template-columns: 160px minmax(0, 1fr); align-items: start; gap: 24px; }
+.settings-layout--single { grid-template-columns: minmax(0, 1fr); }
+.settings-navigation { display: flex; flex-direction: column; gap: 8px; position: sticky; inset-block-start: 0; }
+.settings-navigation > button { justify-content: flex-start; text-align: start; }
+.settings-navigation > button[aria-current="page"] { color: var(--text-primary); background: var(--bg-selected); font-weight: 600; }
+.settings-content { min-inline-size: 0; }
+.settings-context { overflow-wrap: anywhere; }
+.settings-group { min-inline-size: 0; margin: 0 0 24px; padding: 0; border: 0; }
+.settings-group legend { inline-size: 100%; padding: 0 0 12px; font-size: 1rem; line-height: 1.5; font-weight: 600; }
+.settings-group + .settings-group { border-block-start: 1px solid var(--border-subtle); padding-block-start: 20px; }
+.settings-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.settings-fields > .field, .settings-fields > .checkbox, .settings-fields > p { margin: 0; }
+.settings-full { grid-column: 1 / -1; }
+.settings-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-block-start: 24px; }
+.settings-footer p { margin: 0; }
+.team-form { max-inline-size: 440px; }
+.team-code { margin-block: 24px; }
+.team-code .field { margin-block-end: 12px; }
+.team-heading { margin-block-start: 32px; }
+.team-invites { list-style: none; padding: 0; margin: 0; }
+.team-invite { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; border-block-start: 1px solid var(--border-subtle); padding-block: 16px; }
+.team-invite p { margin-block: 4px 0; }
+.team-invite > div { min-inline-size: 0; overflow-wrap: anywhere; }
+@media (max-width: 599px) {
+  .settings-layout, .settings-fields { grid-template-columns: minmax(0, 1fr); }
+  .settings-navigation { position: static; flex-direction: row; flex-wrap: wrap; gap: 8px; }
+  .settings-navigation > button { flex: 1 1 140px; }
+  .settings-footer { flex-wrap: wrap; }
+  .settings-footer > button { margin-inline-start: auto; }
+  .team-invite { flex-wrap: wrap; }
+}

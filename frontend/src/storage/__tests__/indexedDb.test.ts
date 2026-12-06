@@ -64,7 +64,7 @@ describe('durable owner-scoped storage', () => {
     const guest = createEmptyProject('p', 'guest');
     await repo.commit('guest', guest, []);
     await repo.putTemplate('guest', 'custom', guest);
-    await repo.putDraftRun('guest', { id: 'r', projectId: 'p', sheetId: 'sheet_1', inputSnapshot: guest.sheets[0]! });
+    await repo.putDraftRun('guest', { id: 'r', projectId: 'p', sheetId: 'sheet_1', inputSnapshot: guest.sheets[0]! }, 0);
     expect((await repo.listDraftRuns('guest')).length).toBe(1);
     expect(await repo.getTemplate('user:team:a', 'custom')).toBeUndefined();
     await repo.commit('user:team:a', createEmptyProject('p', 'team'), []);

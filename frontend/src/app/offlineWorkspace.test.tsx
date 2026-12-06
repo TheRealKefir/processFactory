@@ -34,6 +34,7 @@ async function setup(options: { fetch?: typeof fetch; checker?: boolean; pending
   if (options.pending) await stores.useProjectStore.getState().editSheet('p', 'sheet_1', sheet => { sheet.name = 'Локальное изменение'; });
   history.replaceState(null, '', '/#project=p&sheet=sheet_1&view=editor');
   render(<App stores={stores} />);
+  await screen.findByRole('region',{name:'Холст процесса'});fireEvent.click(screen.getByRole('button',{name:/^Объекты/}));
   return { stores, transport };
 }
 
@@ -44,7 +45,7 @@ describe('offline workspace UI', () => {
     history.replaceState(null, '', '/');
     await stores.useAuthStore.getState().enterGuest();
     render(<App stores={stores} />);
-    expect(screen.getByRole('heading', { name: 'Проекты производства' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Проекты' })).toBeTruthy();
   }, 20000);
 
   it('keeps local editing available while blocking server invitations and official acceptance', async () => {
@@ -58,9 +59,9 @@ describe('offline workspace UI', () => {
     expect(stores.useProjectStore.getState().outbox).toHaveLength(1);
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Главное меню' })).getByRole('button', { name: 'Метрики' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Запустить прогон приёмки' }));
-    const dialog = screen.getByRole('dialog', { name: 'Прогон приёмки' });
+    const dialog = screen.getByRole('dialog', { name: 'Проверка расчёта и история' });
     expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Сохранить прогон и проверить на сервере' }).disabled).toBe(true);
-    expect(within(dialog).getByText(/Официальная серверная приёмка невозможна офлайн/)).toBeTruthy();
+    expect(within(dialog).getByText(/Серверная проверка невозможна офлайн/)).toBeTruthy();
     expect(transport).not.toHaveBeenCalled();
   }, 20000);
 
@@ -111,7 +112,7 @@ describe('offline workspace UI', () => {
     const { stores } = await setup();
     fireEvent.click(screen.getByRole('button', { name: 'Рабочее место 1' }));
     fireEvent.keyDown(document.body, { key: 'c', ctrlKey: true });
-    fireEvent.click(within(screen.getByText('Список объектов').parentElement!).getByRole('button', { name: 'Склад' }));
+    fireEvent.click(within(screen.getByRole('complementary',{name:'Навигатор редактора'})).getByRole('button', { name: 'Склад' }));
     fireEvent.keyDown(document.body, { key: 'v', ctrlKey: true });
     await waitFor(() => expect(stores.useProjectStore.getState().projects.p?.sheets[0]?.nodes.filter(node => node.title === 'Рабочее место 1 (копия)')).toHaveLength(1));
     fireEvent.keyDown(document.body, { key: 'Escape' });
@@ -121,7 +122,7 @@ describe('offline workspace UI', () => {
 
   it('moves and deletes the batch selected with Shift while leaving other nodes intact', async () => {
     const { stores } = await setup();
-    fireEvent.click(within(screen.getByText('Список объектов').parentElement!).getByRole('button', { name: 'Склад' }));
+    fireEvent.click(within(screen.getByRole('complementary',{name:'Навигатор редактора'})).getByRole('button', { name: 'Склад' }));
     fireEvent.click(screen.getByRole('button', { name: 'Рабочее место 1' }), { shiftKey: true });
     fireEvent.keyDown(document.body, { key: 'ArrowRight' });
     await waitFor(() => expect(stores.useProjectStore.getState().projects.p?.sheets[0]?.nodes.map(node => node.x)).toEqual([100, 340, 560]));

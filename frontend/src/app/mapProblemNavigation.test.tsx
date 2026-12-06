@@ -25,8 +25,8 @@ it.each(['Сохранить и перейти', 'Продолжить ввод'
     const editorHash = window.location.hash;
     fireEvent.click(screen.getByRole('button', { name: 'КПСЦ' }));
     const mapHash = window.location.hash;
-    fireEvent.click(within(screen.getByRole('complementary', { name: 'Каталог элементов' })).getByRole('button', { name: 'Рабочее место 1' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Зафиксировать проблему' }));
+    fireEvent.click(screen.getByRole('button',{name:/^Объекты/}));fireEvent.click(within(screen.getByRole('complementary',{name:'Навигатор редактора'})).getByRole('button',{name:'Рабочее место 1'}));
+    fireEvent.click(screen.getByText(/Проблемы ·/));fireEvent.click(screen.getByRole('button',{name:'Зафиксировать проблему'}));
     fireEvent.change(screen.getByLabelText('Наблюдение'), { target: { value: 'Запись перед Back' } });
     act(() => window.history.back());
     await screen.findByRole('region', { name: 'Несохранённая проблема' });

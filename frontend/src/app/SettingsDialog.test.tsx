@@ -28,3 +28,31 @@ describe('settings numeric persistence', () => {
     expect(onDraft).toHaveBeenLastCalledWith(false, expect.any(String));
   });
 });
+
+describe('sheet settings sections', () => {
+  it('requests a controlled section change and displays the requested finance groups only after the parent changes section', () => {
+    const project = createEmptyProject('settings-project', 'guest');
+    const onSectionChange = vi.fn();
+    const props = { section: 'shift' as 'shift' | 'finance', project, sheet: project.sheets[0]!, readOnly: false,
+      onEdit: vi.fn(async () => {}), onDraft: vi.fn(), onRename: vi.fn(), onBaseline: vi.fn(), onClose: vi.fn(), onSectionChange };
+    const view = render(<SettingsDialog {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Ставки и учёт' }));
+    expect(onSectionChange).toHaveBeenCalledWith('finance');
+    expect(screen.getByLabelText('Такт, с')).toBeTruthy();
+    view.rerender(<SettingsDialog {...props} section="finance" />);
+    expect(screen.queryByLabelText('Такт, с')).toBeNull();
+    for (const name of ['Метод учёта', 'Труд', 'Площадь и оборудование', 'Материалы и прочее']) {
+      expect(screen.getByRole('group', { name })).toBeTruthy();
+    }
+  });
+
+  it('groups shift, quality, resources and personnel without changing the numeric bounds', () => {
+    const project = createEmptyProject('settings-project', 'guest');
+    render(<SettingsDialog section="shift" project={project} sheet={project.sheets[0]!} readOnly
+      onEdit={vi.fn(async () => {})} onDraft={vi.fn()} onRename={vi.fn()} onBaseline={vi.fn()} onClose={vi.fn()} />);
+    for (const name of ['Смена и план', 'Качество', 'Ресурсы и начальные очереди', 'Персонал']) {
+      expect(screen.getByRole('group', { name })).toBeTruthy();
+    }
+    expect(screen.getByLabelText<HTMLInputElement>('Качество, %').disabled).toBe(true);
+  });
+});

@@ -27,8 +27,7 @@ describe('authenticated offline owner restoration', () => {
     const online = await createClientStores({ databaseName, api: new ApiClient({ fetch: async () => json(session()) }) });
     await online.useAuthStore.getState().login('u_user', 'secret-password');
     while (online.useProjectStore.getState().loading) await new Promise(resolve => setTimeout(resolve, 0));
-    await online.useProjectStore.getState().openProject(createEmptyProject('project', 'team'));
-    await online.useProjectStore.getState().renameProject('project', 'Сохранённый проект');
+    await online.useProjectStore.getState().openProject(createEmptyProject('project', 'team', 'Сохранённый проект'));
     online.close();
     const api = offlineApi(), reopened = await createClientStores({ databaseName, api }); cleanups.push(reopened.close);
     await reopened.useAuthStore.getState().restoreSession();
