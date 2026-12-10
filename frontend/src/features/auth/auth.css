@@ -5,7 +5,7 @@
 .auth-form { min-inline-size: 0; inline-size: 100%; max-inline-size: 360px; justify-self: end; }
 .auth-form h2 { margin-block-end: 24px; }
 .auth-tabs { flex-wrap: wrap; margin-block-end: 20px; }
-.auth-tabs > button { flex: 1 1 100px; padding-inline: 8px; }
+.auth-tabs > button { flex: 1 1 100px; min-inline-size: 0; padding: 6px 8px; overflow-wrap: break-word; }
 .auth-submit { inline-size: 100%; }
 .auth-local { margin-block-start: 24px; padding-block-start: 24px; border-block-start: 1px solid var(--border-subtle); }
 .auth-local > button { inline-size: 100%; }

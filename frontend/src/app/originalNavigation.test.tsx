@@ -29,7 +29,8 @@ it('uses the original seven menus, Excel sheet tabs and a separate metrics scree
  fireEvent.click(screen.getByRole('button',{name:'КПСЦ'}));expect(Number(document.querySelector('.process-canvas > g')?.getAttribute('transform')?.match(/scale\(([^)]+)/)?.[1])).toBe(kpscScale);
  fireEvent.click(within(menu).getByRole('button',{name:'Метрики'}));
  expect(await screen.findByRole('button',{name:/К схеме/})).toBeTruthy();
- expect(screen.queryByRole('tablist',{name:'Листы проекта'})).toBeNull();
+ expect(screen.getByRole('tablist',{name:'Листы проекта'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Метрики и 8D'})).toHaveAttribute('aria-pressed','true');
  expect(screen.queryByRole('tablist',{name:'Задачи листа'})).toBeNull();
  expect(history.state.preserved).toBe('metadata');
  fireEvent.click(screen.getByRole('button',{name:/К схеме/}));expect(await screen.findByRole('region',{name:'Холст процесса'})).toBeTruthy();

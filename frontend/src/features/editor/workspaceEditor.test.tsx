@@ -17,16 +17,12 @@ it('keeps the original tools palette and a compact sheet summary before selectin
  expect(screen.getByRole('button',{name:/Объекты/}).getAttribute('aria-expanded')).toBe('false');
  expect(view.container.querySelector('[data-workspace-heading]')).toBeTruthy();
 });
-it('keeps selected-object commands under an unambiguous actions menu',()=>{
- const view=setup('p');const trigger=screen.getByLabelText('Действия редактора');fireEvent.click(trigger);
- const menu=trigger.parentElement!;expect(within(menu).getByRole('button',{name:'Копировать',hidden:true})).toBeDisabled();
- fireEvent.click(within(menu).getByRole('button',{name:'Удалить выбранное',hidden:true}));
+it('keeps the palette focused on elements without duplicate detail/view/actions menus',()=>{
+ const view=setup('p');
+ expect(screen.queryByLabelText('Действия редактора')).toBeNull();
+ expect(screen.queryByLabelText('Вид редактора')).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'✕ Удалить'}));
  expect(screen.getByRole('dialog',{name:'Расформировать процесс'})).toBeTruthy();expect(view.props.onEdit).not.toHaveBeenCalled();
-});
-it('exposes flat view choices separately from editor/vsm without editing on hierarchy navigation',()=>{
- const view=setup();const menu=screen.getByLabelText('Вид редактора').closest('details')!;fireEvent.click(menu.querySelector('summary')!);
- fireEvent.click(within(menu).getByRole('menuitemradio',{name:'Плоская схема · Шаги',hidden:true}));
- expect(view.props.onLevel).toHaveBeenCalledWith('steps');expect(view.props.onEdit).not.toHaveBeenCalled();
 });
 it('keeps a mobile tap on the map and opens properties only on request',()=>{
  const view=setup('a',true);expect(screen.queryByLabelText('Свойства элемента')).toBeNull();

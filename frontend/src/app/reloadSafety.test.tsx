@@ -41,7 +41,7 @@ it('keeps reload blocked for an invalid settings draft on an inactive sheet and 
   fireEvent.click(screen.getByRole('button', { name: 'Закрыть диалог' }));
   fireEvent.click(screen.getByRole('tab', { name: 'Второй лист' }));
   await waitFor(() => expect(report).toHaveBeenLastCalledWith(false));
-  fireEvent.click(screen.getByLabelText('Мои проекты'));
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Главное меню' })).getByRole('button', { name: 'Мои проекты' }));
   await screen.findByRole('heading', { name: 'Проекты' });
   expect(report).toHaveBeenLastCalledWith(false);
 });

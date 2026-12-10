@@ -27,8 +27,11 @@ function fixture() {
 it('shows the full overload on a zero-based scale that extends beyond 200 percent', () => {
   const props = fixture(); render(<SummaryTab {...props} slice="" stale={false} onShift={vi.fn()} />);
   const chart = screen.getByRole('img', { name: /Загрузка РМ/ });
+  expect(chart.getAttribute('data-orientation')).toBe('vertical');
   expect(chart.getAttribute('aria-label')).toContain('от 0 до 420 процентов');
   expect(within(chart).getByText('375 %')).toBeTruthy();
+  const bar = chart.querySelector<HTMLElement>('.mx-yama-bar')!;
+  expect(bar.style.height).toBeTruthy();
   const values = screen.getByRole('region', { name: 'Ямазуми: значения по рабочим местам' });
   expect(within(values).getByText('375')).toBeTruthy();
 });
@@ -60,9 +63,8 @@ it('keeps the baseline selector above Yamazumi and jumps to comparison after cho
   render(<SummaryTab {...props} onSetBaseline={onSetBaseline} slice="" stale={false} onShift={vi.fn()} />);
 
   const selector = screen.getByRole('combobox', { name: 'Было: базовый лист' });
-  const yamazumi = screen.getByRole('heading', { name: 'Ямазуми — загрузка РМ' }).closest('section')!;
-  expect(selector.compareDocumentPosition(yamazumi) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const comparison = screen.getByRole('heading', { name: 'Было → Стало' }).closest('section')!;
+  expect(comparison.contains(selector)).toBe(true);
   const scrollIntoView = vi.fn(); comparison.scrollIntoView = scrollIntoView;
   await act(async () => { fireEvent.change(selector, { target: { value: 'baseline' } }); await Promise.resolve(); });
   expect(onSetBaseline).toHaveBeenCalledWith('baseline');

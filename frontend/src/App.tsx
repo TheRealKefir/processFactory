@@ -59,6 +59,8 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
  const mapProblemGuard=useRef<MapProblemGuard|null>(null);
  const currentHash=useRef(location.hash);
  const [commandsOpen,setCommandsOpen]=useState(false);
+ const [edgeDesign,setEdgeDesign]=useState<'animated'|'colored'|'classic'>(()=>{try{const saved=localStorage.getItem('pf_edge_design');return saved==='colored'||saved==='classic'||saved==='animated'?saved:'animated';}catch{return 'animated';}});
+ const changeEdgeDesign=(next:'animated'|'colored'|'classic')=>{setEdgeDesign(next);try{localStorage.setItem('pf_edge_design',next);}catch{}};
  const importSession=useRef(0);
  useEffect(()=>{
   const unsubscribe=stores.useProjectStore.subscribe((next,previous)=>{
@@ -185,6 +187,20 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
  const copy=()=>{if(selected&&sheet){if(sheet.hierarchy?.containers.some(c=>c.id===selected)){setNotice('Копирование контейнера недоступно. Выберите производственный объект.');return;}setCopied({sheetId:sheet.id,id:selected});setNotice('Объект скопирован.');}};
  const paste=()=>{if(!copied||!sheet||copied.sheetId!==sheet.id||readOnly)return;if(sheet.hierarchy?.containers.some(c=>c.id===selected)){setNotice('Вставка в контейнер через ярлык недоступна.');return;}const id=crypto.randomUUID(),scope=editScope;run(async()=>{await edit(s=>{duplicateSelection(s,copied.id,id);},scope);if(activeDraftOwner.current===draftOwner)setSelected(id);});};
  const deleteSelected=()=>{if(!selection.length||readOnly)return;editorCommands.current?.remove();};
+ useEffect(()=>{
+  const onHistoryKey=(event:KeyboardEvent)=>{
+   if(!(event.ctrlKey||event.metaKey)||event.altKey||readOnly||!project||!sheet||nav.view==='vsm')return;
+   if(document.querySelector('dialog[open]'))return;
+   const target=event.target;
+   if(target instanceof Element&&target.closest('input:not([type="checkbox"]):not([type="radio"]),textarea,[contenteditable]'))return;
+   const isZ=event.code==='KeyZ'||event.key.toLowerCase()==='z'||event.key.toLowerCase()==='я';
+   const isY=event.code==='KeyY'||event.key.toLowerCase()==='y'||event.key.toLowerCase()==='н';
+   if(isZ){event.preventDefault();event.stopImmediatePropagation();if(event.shiftKey)run(()=>state.redo(project.id,sheet.id));else run(()=>state.undo(project.id,sheet.id));}
+   else if(isY){event.preventDefault();event.stopImmediatePropagation();run(()=>state.redo(project.id,sheet.id));}
+  };
+  window.addEventListener('keydown',onHistoryKey);
+  return()=>window.removeEventListener('keydown',onHistoryKey);
+ },[readOnly,project,sheet,nav.view,state]);
  const sheetChange=(id:string)=>transition(()=>{navigate({sheet:id});setSelected(null);resetDrafts();if(!readOnly&&project)run(()=>stores.useProjectStore.getState().setActiveSheet(project.id,id));});
  const exportJson=()=>{if(!project)return;const data=structuredClone(project);delete data.syncMetadata;const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`${project.name.replace(/[^\p{L}\p{N}_-]/gu,'_')}.json`;a.click();URL.revokeObjectURL(url);};
  const importFile=async(file:File)=>{
@@ -337,13 +353,15 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
   <div className="workspace-shell">
   <a className="ui-skip-link" href="#workspace-main" onClick={event=>{event.preventDefault();document.getElementById('workspace-main')?.focus();}}>К рабочей области</a>
   <header className="app-menu">
-   <button className="brand-home" type="button" onClick={()=>navigate({view:'projects'})} aria-label="Мои проекты">Производство</button>
+   <button className="brand-home" type="button" onClick={()=>navigate({view:'editor'})} title={`${project.name} — вернуться к схеме`} aria-label={`К схеме проекта ${project.name}`}><span className="brand-home__mark" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="2.2" y="2.2" width="5.2" height="5.2" rx="1" /><rect x="10.6" y="2.2" width="5.2" height="5.2" rx="1" /><rect x="2.2" y="10.6" width="5.2" height="5.2" rx="1" /><rect x="10.6" y="10.6" width="5.2" height="5.2" rx="1" /></svg></span><span className="brand-home__name">{project.name}</span></button>
    <button className="mobile-commands-toggle" type="button" aria-expanded={commandsOpen} aria-controls="app-commands" onClick={()=>setCommandsOpen(value=>!value)}>Команды</button>
    <nav id="app-commands" className={commandsOpen?'commands-open':''} aria-label="Главное меню">
     <Menu title="Файл">
      <button type="button" disabled={readOnly||(auth.status!=='guest'&&!canUseServer)} onClick={()=>run(()=>create())}>Новый проект</button>
      <button type="button" onClick={()=>navigate({view:'projects'})}>Мои проекты</button>
      <button type="button" onClick={()=>setDialog('templates')}>Открыть шаблон</button>
+     <button type="button" onClick={()=>setDialog('project')}>Настройки проекта</button>
+     <hr />
      <button type="button" disabled={readOnly||(auth.status!=='guest'&&!canUseServer)} onClick={()=>input.current?.click()}>Импорт JSON</button>
      <button type="button" onClick={exportJson}>Экспорт JSON</button>
      <button type="button" disabled={!draftValid||!!hierarchyRecovery} onClick={()=>run(saveLocalSnapshot)}>Сохранить снимок локально</button>
@@ -358,10 +376,19 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
      <button type="button" disabled={readOnly||!selected||nav.view==='metrics'||nav.view==='vsm'} onClick={deleteSelected}>Удалить</button>
     </Menu>
     <Menu title="Вставка">{Object.entries(labels).map(([kind,label])=><button type="button" key={kind} disabled={readOnly||nav.view==='vsm'} onClick={()=>editorCommands.current?.insert?.(kind as ElementKind)}>{label}</button>)}</Menu>
-    <Menu title="Формат">
+    <Menu title="Формат" className="ui-menu--cascade">
      <button type="button" disabled={readOnly||nav.view==='vsm'} onClick={()=>run(()=>edit(current=>{[...current.nodes,...current.groups,...current.stickies].forEach(object=>{object.x=Math.round(object.x/20)*20;object.y=Math.round(object.y/20)*20;});}))}>Выровнять по сетке 20 px</button>
      <button type="button" disabled={nav.view==='metrics'||transientStepSpotlight} onClick={()=>editorCommands.current?.flat?.(sheet.viewLevel==='stations'?'steps':'stations')}>Столы ↔ Шаги</button>
      <button type="button" onClick={()=>setViewports(value=>({...value,[viewportKey(sheet.id,nav.view==='vsm'?'vsm':'editor')]:{x:0,y:0,scale:1}}))}>Масштаб 100%</button>
+     <hr />
+     <div className="ui-submenu">
+      <button type="button" className="ui-submenu__trigger" aria-haspopup="menu"><span>Дизайн путей</span><span className="ui-submenu__arrow" aria-hidden="true">▸</span></button>
+      <div className="ui-submenu__flyout" role="menu" aria-label="Дизайн путей">
+       <button type="button" role="menuitemradio" aria-checked={edgeDesign==='animated'} onClick={()=>changeEdgeDesign('animated')}><span className="ui-submenu__check" aria-hidden="true">{edgeDesign==='animated'?'✓':''}</span><span>Цвет и анимация</span></button>
+       <button type="button" role="menuitemradio" aria-checked={edgeDesign==='colored'} onClick={()=>changeEdgeDesign('colored')}><span className="ui-submenu__check" aria-hidden="true">{edgeDesign==='colored'?'✓':''}</span><span>Только цвет</span></button>
+       <button type="button" role="menuitemradio" aria-checked={edgeDesign==='classic'} onClick={()=>changeEdgeDesign('classic')}><span className="ui-submenu__check" aria-hidden="true">{edgeDesign==='classic'?'✓':''}</span><span>Классический</span></button>
+      </div>
+     </div>
     </Menu>
     <button type="button" className={nav.view==='metrics'?'menu-active':''} onClick={()=>navigate({view:'metrics'})}>Метрики</button>
     <Menu title="Параметры">
@@ -371,26 +398,33 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
     <button type="button" onClick={()=>setDialog('about')}>О программе</button>
    </nav>
    <div className="menu-right">
-    <button type="button" className={`status ${syncState==='conflict'?'warning':'sync'}`} onClick={()=>setDialog('sync')}>{status}</button>
+    <div className="quick-history-group" role="group" aria-label="Быстрая история">
+     <button type="button" className="ui-button--icon quick-history-btn" disabled={readOnly||nav.view==='vsm'} aria-label="Быстрая отмена (Ctrl+Z)" title="Отменить (Ctrl+Z)" onClick={()=>run(()=>state.undo(project.id,sheet.id))}>↶</button>
+     <button type="button" className="ui-button--icon quick-history-btn" disabled={readOnly||nav.view==='vsm'} aria-label="Быстрый повтор (Ctrl+Shift+Z)" title="Повторить (Ctrl+Shift+Z)" onClick={()=>run(()=>state.redo(project.id,sheet.id))}>↷</button>
+    </div>
+    {syncState==='conflict'&&<button type="button" className="status warning" onClick={()=>setDialog('sync')}>Конфликт версий</button>}
     {auth.user?.role==='leader'&&<button type="button" disabled={!canUseServer} onClick={()=>setDialog('team')}>Команда</button>}
-    <button type="button" onClick={()=>setDialog('project')} title={project.name} aria-label={`Настройки проекта: ${project.name}`}>{project.name}</button>
     <button type="button" onClick={logout}>Выйти</button>
    </div>
   </header>
-  {nav.view==='editor'&&spotlightOrigin&&<div className="notice"><button type="button" onClick={returnFromSpotlight}>{spotlightOrigin.tab==='losses'?'← Вернуться к 8D':'← Вернуться в Метрики'}</button></div>}
+  {nav.view==='editor'&&spotlightOrigin&&<div className="notice spotlight-return-bar"><button type="button" className="ui-button--primary" onClick={returnFromSpotlight}>{spotlightOrigin.tab==='losses'?'← Вернуться к 8D':'← Вернуться в Метрики'}</button></div>}
   {hierarchyRecovery?<div className="global-error" role="alert"><p>Иерархия листа «{hierarchyRecovery.sheet.name}» некорректна. Доступен просмотр для восстановления; редактирование и новые снимки недоступны.</p><p>{hierarchyRecovery.validation.diagnostics[0]?.messageRu}</p><button type="button" onClick={exportJson}>Экспорт исходного JSON</button></div>:readOnly&&<div className="notice">Только просмотр и приёмка. Редактирование доступно другим ролям команды.</div>}
   {problemNotice&&<p className="map-problem-save-notice" role="status">{problemNotice}</p>}
-  {!draftValid&&<div className="notice warning" role="status">Есть незавершённый ввод. Показатели требуют применения корректных значений; приёмка недоступна.</div>}
-  {nav.view!=='metrics'&&<div className="sheetbar">
-   <div className="sheet-tabs" role="tablist" aria-label="Листы проекта">{project.sheets.map((item,index)=><button type="button" key={item.id} role="tab" aria-selected={item.id===sheet.id} tabIndex={item.id===sheet.id?0:-1} onKeyDown={event=>{
+  <div className="sheetbar">
+   <div className="sheet-tabs" role="tablist" aria-label="Листы проекта">{project.sheets.map((item,index)=><button type="button" key={item.id} role="tab" aria-selected={item.id===sheet.id} data-baseline={project.sheets.length>1&&item.id===project.compareBaselineSheetId?'true':undefined} title={project.sheets.length>1&&item.id===project.compareBaselineSheetId?`${item.name} (базовый лист «Было»)`:item.name} tabIndex={item.id===sheet.id?0:-1} onKeyDown={event=>{
     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();
     const target=event.key==='Home'?0:event.key==='End'?project.sheets.length-1:(index+(event.key==='ArrowRight'?1:-1)+project.sheets.length)%project.sheets.length;
     sheetChange(project.sheets[target]!.id);(event.currentTarget.parentElement?.children[target] as HTMLButtonElement|undefined)?.focus();
    }} onClick={()=>sheetChange(item.id)}>{item.name}</button>)}</div>
-   <button type="button" disabled={readOnly||project.sheets.length>=30} onClick={()=>run(()=>addSheet())}>+ Новый лист</button>
-   <button type="button" onClick={()=>{setSheetName(sheet.name);setDialog('sheet');}}>Действия листа</button>
-   <div className="segmented" aria-label="Отображение редактора"><button type="button" aria-pressed={nav.view==='editor'} onClick={()=>navigate({view:'editor'})}>Схема</button><button type="button" aria-pressed={nav.view==='vsm'} onClick={()=>navigate({view:'vsm'})}>КПСЦ</button></div>
-  </div>}
+   <button type="button" className="sheetbar-action-btn" disabled={readOnly||project.sheets.length>=30} onClick={()=>run(()=>addSheet())}>+ Новый лист</button>
+   <button type="button" className="sheetbar-action-btn" onClick={()=>{setSheetName(sheet.name);setDialog('sheet');}}>Действия листа</button>
+   {!draftValid&&<span className="status warning sheetbar-draft-pill" role="status" title="Нажмите Enter или завершите поле для пересчёта показателей">Есть незавершённый ввод</span>}
+   <div className="segmented workspace-mode-switcher" role="group" aria-label="Режим рабочей области">
+    <button type="button" aria-pressed={nav.view==='editor'} onClick={()=>navigate({view:'editor'})}>Схема</button>
+    <button type="button" aria-pressed={nav.view==='vsm'} onClick={()=>navigate({view:'vsm'})}>КПСЦ</button>
+    <button type="button" aria-pressed={nav.view==='metrics'} onClick={()=>navigate({view:'metrics'})}>Метрики и 8D</button>
+   </div>
+  </div>
   <main id="workspace-main" className="workspace-main" tabIndex={-1} aria-label={nav.view==='metrics'?'Метрики и Инфоцентр':'Редактор листа'}>
   {nav.view==='metrics'?<MetricsView
    draftCache={metricsDraftCache} project={project} sheet={sheet} analysis={analysis} analyses={analyses} readOnly={readOnly} recoveryReadOnly={!!hierarchyRecovery}
@@ -420,7 +454,7 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
    canPaste={!!copied&&copied.sheetId===sheet.id} onSheetChange={sheetChange} onEdit={edit}
    onUndo={()=>run(()=>state.undo(project.id,sheet.id))} onRedo={()=>run(()=>state.redo(project.id,sheet.id))}
    onLoss={id=>{if(readOnly||selection.length!==1)return;setMapProblem({projectId:project.id,sheetId:sheet.id,entityId:id,id:crypto.randomUUID(),ownerKey:auth.ownerKey});}}
-   onViewChange={mode=>navigate({view:mode})} onMetrics={()=>navigate({view:'metrics',tab:'summary'})} onDraft={reportDraft}
+   onViewChange={mode=>navigate({view:mode})} onMetrics={(tab='summary')=>navigate({view:'metrics',tab})} onOpenSettings={section=>setDialog(section)} onDraft={reportDraft} edgeDesign={edgeDesign}
    viewport={viewports[viewportKey(sheet.id,nav.view==='vsm'?'vsm':'editor')]??(nav.view==='editor'?viewports[sheet.id]:undefined)??{x:20,y:20,scale:1}} onViewport={value=>setViewports(before=>({...before,[viewportKey(sheet.id,nav.view==='vsm'?'vsm':'editor')]:value}))}
   />}
   </main>

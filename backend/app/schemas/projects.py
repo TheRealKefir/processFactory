@@ -117,6 +117,7 @@ class Sticky(DocumentModel):
     id: Key
     x: float
     y: float
+    title: str | None = Field(default=None, max_length=200)
     text: str = Field(max_length=10000)
 
 

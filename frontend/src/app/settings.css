@@ -2,7 +2,7 @@
 .settings-layout { display: grid; grid-template-columns: 160px minmax(0, 1fr); align-items: start; gap: 24px; }
 .settings-layout--single { grid-template-columns: minmax(0, 1fr); }
 .settings-navigation { display: flex; flex-direction: column; gap: 8px; position: sticky; inset-block-start: 0; }
-.settings-navigation > button { justify-content: flex-start; text-align: start; }
+.settings-navigation > button { inline-size: 100%; min-inline-size: 0; justify-content: flex-start; text-align: start; overflow-wrap: break-word; }
 .settings-navigation > button[aria-current="page"] { color: var(--text-primary); background: var(--bg-selected); font-weight: 600; }
 .settings-content { min-inline-size: 0; }
 .settings-context { overflow-wrap: anywhere; }

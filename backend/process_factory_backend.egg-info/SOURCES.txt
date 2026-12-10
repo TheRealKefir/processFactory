@@ -1,6 +1,0 @@
-pyproject.toml
-process_factory_backend.egg-info/PKG-INFO
-process_factory_backend.egg-info/SOURCES.txt
-process_factory_backend.egg-info/dependency_links.txt
-process_factory_backend.egg-info/requires.txt
-process_factory_backend.egg-info/top_level.txt

@@ -46,6 +46,28 @@ export function InventoryPanel(props: MetricsViewProps & { stale: boolean }) {
       {!!sheet.nzpItems.length && !sheet.nzpItems.some(item => showFasteners || !item.isFastener) && <tr><td colSpan={7}>Все позиции скрыты фильтром метизов. Итог не изменился.</td></tr>}
     </tbody></table></TableRegion>
     {!readOnly && <form className="mx-inline-form" aria-busy={busy} onSubmit={event => { event.preventDefault(); void add(); }}><label className="ui-field">Новая позиция<input required value={newName} maxLength={200} onChange={event => { revision.current = Symbol(); setNewName(event.target.value); }} /></label><label className="checkbox"><input type="checkbox" checked={newFastener} onChange={event => { revision.current = Symbol(); setNewFastener(event.target.checked); }} /> Метизы</label><button type="submit" className="ui-button--primary" disabled={busy}>Добавить позицию</button>{busy && <span role="status">Сохраняется…</span>}</form>}
-    <h3>Доля в стоимости НЗП · Без метизов</h3>{available ? <div className="mx-nzp-bars">{analysis.nzp.items.filter(item => item.includedInTotal).map(item => <div key={item.id}><span>{item.name}</span><span className="mx-stock-track" aria-hidden="true"><i style={{ width: `${item.sharePct}%` }} /></span><span>{num(item.sharePct)} %</span></div>)}</div> : <p className="ui-help">Доли не показаны: нет актуального расчёта.</p>}
+    <h3>Доля в стоимости НЗП · Без метизов</h3>{available ? (() => {
+      const included = analysis.nzp.items.filter(item => item.includedInTotal);
+      if (!included.length) return <p className="ui-help">Нет включённых позиций НЗП для построения диаграммы.</p>;
+      return <div className="mx-nzp-chart" data-orientation="vertical" role="img" aria-label="Доля позиций в стоимости НЗП без метизов">
+        <div className="mx-nzp-yaxis" aria-hidden="true"><span>100 %</span><span>50 %</span><span>0 %</span></div>
+        <div className="mx-nzp-stage">
+          <div className="mx-yama-gridline" style={{ bottom: '100%' }} aria-hidden="true" />
+          <div className="mx-yama-gridline" style={{ bottom: '50%' }} aria-hidden="true" />
+          <div className="mx-yama-gridline" style={{ bottom: '0%' }} aria-hidden="true" />
+          <div className="mx-nzp-columns">
+            {included.map(item => <div className="mx-nzp-col" key={item.id}>
+              <div className="mx-nzp-col-track" aria-hidden="true" title={`${item.name}: ${num(item.sharePct)} % (${rub(item.rowTotalRub)})`}>
+                <span className="mx-nzp-col-bar" style={{ height: `${Math.max(item.sharePct > 0 ? 2 : 0, Math.min(100, item.sharePct))}%` }}>
+                  <strong>{num(item.sharePct)} %</strong>
+                </span>
+              </div>
+              <span className="mx-nzp-col-label" title={item.name}>{item.name}</span>
+              <small className="mx-nzp-col-sum">{rub(item.rowTotalRub)}</small>
+            </div>)}
+          </div>
+        </div>
+      </div>;
+    })() : <p className="ui-help">Доли не показаны: нет актуального расчёта.</p>}
   </section>;
 }

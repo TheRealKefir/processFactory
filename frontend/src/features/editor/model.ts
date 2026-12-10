@@ -12,7 +12,7 @@ function copyTitle(title: string): string {
 export function addElement(s:ProcessSheet,kind:ElementKind,id:string,groupId?:string,x=100+s.nodes.length*40,y=100):string {
  x=Math.round(x/20)*20; y=Math.round(y/20)*20;
  if(kind==='group') s.groups.push({id,code:`РМ ${s.groups.length+1}`,title:'Новый стол',kind:'workstation',x,y,w:240,h:180,staff:1,executionMode:'serial',tableCostRub:0,equipmentCostRub:0,areaSqm:0,locked:false});
- else if(kind==='sticky'||kind==='text') s.stickies.push({id,x,y,text:kind==='text'?'Текст':'Заметка'});
+ else if(kind==='sticky'||kind==='text') s.stickies.push({id,x,y,title:kind==='text'?'Текст':'Заметка',text:''});
  else {if(kind==='step'&&!s.groups.some(g=>g.id===groupId)) throw new Error('Сначала выберите стол для нового шага.'); s.nodes.push({id,kind,title:labels[kind],x,y,timeValue:kind==='warehouse'||kind==='output'||kind==='ref'?0:null,timeUnit:kind==='warehouse'||kind==='output'||kind==='ref'?'сек':null,staff:kind==='warehouse'||kind==='output'||kind==='ref'?0:1,overheadRub:0,locked:false,...(kind==='step'?{stationGroupId:groupId,stepNo:nextStepNumber(s,groupId)}:{}),...(kind==='ref'?{refSheetId:''}:{})});} return id;
 }
 function deletePhysicalElement(s:ProcessSheet,id:string):void {const ids=new Set([id,...s.nodes.filter(n=>n.stationGroupId===id).map(n=>n.id)]);s.groups=s.groups.filter(g=>!ids.has(g.id));s.nodes=s.nodes.filter(n=>!ids.has(n.id)).map(n=>({...n,...(n.dependsOnStepIds?{dependsOnStepIds:n.dependsOnStepIds.filter(dep=>!ids.has(dep))}:{})}));s.edges=s.edges.filter(e=>!ids.has(e.id)&&!ids.has(e.from)&&!ids.has(e.to));s.stickies=s.stickies.filter(n=>!ids.has(n.id));}

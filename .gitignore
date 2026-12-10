@@ -34,3 +34,8 @@ blob-report/
 
 # Local planning notes
 docs/plans/*.md
+
+# Prepared Windows runtime, database, logs and local credentials
+.runtime/
+frontend/.runtime/
+backend/.venv-windows/

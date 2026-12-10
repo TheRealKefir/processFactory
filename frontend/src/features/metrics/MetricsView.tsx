@@ -95,27 +95,41 @@ export function MetricsView(props: MetricsViewProps) {
   const zeroActive = props.readOnly ? zeroPreview : props.sheet.testDivZeroMode;
   return <DraftContext.Provider value={reportDraft}><section className="mx-view" aria-label="Метрики и Инфоцентр">
     <header className="mx-header">
-      <button type="button" onClick={props.onBack}>← К схеме</button>
-      <h1 className="ui-heading-workspace" data-workspace-heading tabIndex={-1}>Метрики и Инфоцентр</h1>
-      <label className="mx-header-field">Активный лист<select value={props.sheet.id} onChange={event => props.onSheetChange(event.target.value)}>{props.project.sheets.map(sheet => <option key={sheet.id} value={sheet.id}>{sheet.name}</option>)}</select></label>
-      <label className="mx-header-field">Срез<select value={slice} onChange={event => changeSlice(event.target.value)}><option value="">Весь процесс</option>{analysis.stationMetrics.map(station => <option key={station.stationId} value={station.stationId}>{station.title}</option>)}</select></label>
-      <div className="mx-toolbar"><button type="button" aria-pressed={zeroActive} onClick={toggleZero}>Тест: 0 изделий (div/0)</button><button type="button" onClick={() => setOverlay('optimizer')}>Предложить оптимизацию</button><button type="button" className="ui-button--primary" disabled={props.recoveryReadOnly} onClick={() => setOverlay('acceptance')}>Запустить прогон приёмки</button></div>
+      <div className="mx-header-title">
+        <button type="button" className="mx-back-btn" onClick={props.onBack}>← К схеме</button>
+        <h1 className="ui-heading-workspace" data-workspace-heading tabIndex={-1}>Метрики и Инфоцентр</h1>
+      </div>
+      <div className="mx-header-controls">
+        <label className="mx-header-field"><span>Активный лист</span><select value={props.sheet.id} onChange={event => props.onSheetChange(event.target.value)}>{props.project.sheets.map(sheet => <option key={sheet.id} value={sheet.id}>{sheet.name}</option>)}</select></label>
+        <label className="mx-header-field"><span>Срез</span><select value={slice} onChange={event => changeSlice(event.target.value)}><option value="">Весь процесс</option>{analysis.stationMetrics.map(station => <option key={station.stationId} value={station.stationId}>{station.title}</option>)}</select></label>
+      </div>
+      <div className="mx-toolbar">
+        <button type="button" onClick={() => setOverlay('optimizer')}>Предложить оптимизацию</button>
+        <button type="button" className="ui-button--primary" disabled={props.recoveryReadOnly} onClick={() => setOverlay('acceptance')}>Запустить прогон приёмки</button>
+      </div>
     </header>
-    <div className="mx-calculation-state"><label className="checkbox"><input type="checkbox" checked={props.sheet.shiftConfig.timeUnitConfirmed} disabled={props.readOnly} onChange={event => { const checked = event.currentTarget.checked; void viewProps.onEdit(sheet => { sheet.shiftConfig.timeUnitConfirmed = checked; }).catch(caught => setStatus(caught instanceof Error ? caught.message : 'Не удалось подтвердить секунды.')); }} /> Подтверждаю: время в секундах (такт {num(props.sheet.shiftConfig.taktSec)} с)</label><Provisional /><span className="ui-help">{props.sheet.shiftConfig.marksMode === 'manual' ? 'Ручные отметки' : 'Прогноз модели'} · {stale ? 'Неактуально' : 'Текущий лист'}</span>{props.readOnly && <span className="ui-help">{props.recoveryReadOnly ? 'Просмотр для восстановления' : 'Только просмотр и приёмка'}</span>}</div>
-    <p className="mx-slice-scope ui-help">Срез применяется к Ямазуми. Сравнение, финансы, смена и НЗП — весь лист.</p>
+    <div className="mx-subbar">
+      <div className="mx-navigation"><div className="mx-tabs ui-tabs" role="tablist" aria-label="Разделы Метрик и Инфоцентра">{TABS.map((item, index) => <button type="button" id={`mx-tab-${item.id}`} key={item.id} ref={element => { tabButtons.current[index] = element; }} role="tab" aria-selected={tab === item.id} aria-controls={`mx-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} onClick={() => changeTab(item.id)} onFocus={event => event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })} onKeyDown={event => {
+        let next = index;
+        if (event.key === 'ArrowRight') next = (index + 1) % TABS.length;
+        else if (event.key === 'ArrowLeft') next = (index + TABS.length - 1) % TABS.length;
+        else if (event.key === 'Home') next = 0; else if (event.key === 'End') next = TABS.length - 1; else return;
+        event.preventDefault(); event.stopPropagation(); changeTab(TABS[next]!.id); tabButtons.current[next]?.focus();
+      }}>{item.title}</button>)}</div>{tab === 'summary' && <button type="button" className="mx-comparison-jump ui-button--text" onClick={() => { const comparison = document.getElementById('mx-comparison'); comparison?.scrollIntoView?.({ block: 'start' }); comparison?.focus({ preventScroll: true }); }}>К сравнению</button>}</div>
+      <div className="mx-calculation-state">
+        <label className="checkbox"><input type="checkbox" checked={props.sheet.shiftConfig.timeUnitConfirmed} disabled={props.readOnly} onChange={event => { const checked = event.currentTarget.checked; void viewProps.onEdit(sheet => { sheet.shiftConfig.timeUnitConfirmed = checked; }).catch(caught => setStatus(caught instanceof Error ? caught.message : 'Не удалось подтвердить секунды.')); }} /> Подтверждаю: время в секундах (такт {num(props.sheet.shiftConfig.taktSec)} с)</label>
+        <Provisional />
+        <span className="ui-help">{props.sheet.shiftConfig.marksMode === 'manual' ? 'Ручные отметки' : 'Прогноз модели'} · {stale ? 'Неактуально' : 'Текущий лист'}</span>
+        {props.readOnly && <span className="ui-help">{props.recoveryReadOnly ? 'Просмотр для восстановления' : 'Только просмотр и приёмка'}</span>}
+        <button type="button" className="mx-zero-test-btn" aria-pressed={zeroActive} onClick={toggleZero} title="Проверка защиты от деления на ноль при нулевом выпуске">Тест: 0 изделий (div/0)</button>
+      </div>
+    </div>
     {status && <p className="mx-live-status" role="status" aria-live="polite">{status}</p>}
     {zeroActive && <p className="ui-alert ui-alert--warning" role="status">Тест нулевого выпуска включён. {props.readOnly ? 'Изменено только локальное представление; лист не меняется.' : 'Тест записан в текущем листе.'} <button type="button" onClick={toggleZero}>Выключить тест</button></p>}
     {stale && <p className="ui-alert ui-alert--warning" role="status">Есть незавершённый числовой ввод. Зависимые показатели неактуальны; завершите поле или нажмите Escape для возврата значения.</p>}
     {!stale && output === 0 && financialAvailable(analysis) && analysis.finance.divisionByZero && <p className="ui-alert ui-alert--danger" role="alert">Нулевой выпуск: себестоимость единицы не рассчитана (div/0).</p>}
     {!stale && output === null && <p className="ui-alert">Выпуск не задан или расчёт недоступен. Неизвестное значение не заменяется нулём.</p>}
     {!!analysis.errors.length && <details className="mx-diagnostics ui-disclosure"><summary>Ошибки расчёта: {analysis.errors.length}</summary><ul>{analysis.errors.map((item, index) => <li key={`${item.code}-${index}`}><button type="button" className="ui-button--text" onClick={() => { if (item.entityIds[0]) props.onFocus(item.entityIds[0]); else changeTab(item.fieldPath.startsWith('manualMarks') || item.fieldPath.startsWith('nzpItems') ? 'shift' : 'summary'); }}>{item.messageRu}</button></li>)}</ul></details>}
-    <div className="mx-navigation"><div className="mx-tabs ui-tabs" role="tablist" aria-label="Разделы Метрик и Инфоцентра">{TABS.map((item, index) => <button type="button" id={`mx-tab-${item.id}`} key={item.id} ref={element => { tabButtons.current[index] = element; }} role="tab" aria-selected={tab === item.id} aria-controls={`mx-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} onClick={() => changeTab(item.id)} onFocus={event => event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })} onKeyDown={event => {
-      let next = index;
-      if (event.key === 'ArrowRight') next = (index + 1) % TABS.length;
-      else if (event.key === 'ArrowLeft') next = (index + TABS.length - 1) % TABS.length;
-      else if (event.key === 'Home') next = 0; else if (event.key === 'End') next = TABS.length - 1; else return;
-      event.preventDefault(); event.stopPropagation(); changeTab(TABS[next]!.id); tabButtons.current[next]?.focus();
-    }}>{item.title}</button>)}</div>{tab === 'summary' && <button type="button" className="mx-comparison-jump ui-button--text" onClick={() => { const comparison = document.getElementById('mx-comparison'); comparison?.scrollIntoView?.({ block: 'start' }); comparison?.focus({ preventScroll: true }); }}>К сравнению</button>}</div>
     <DraftScopeContext.Provider value={{ scope, cache: draftCache, onDraftStateChange: reportReloadSafety }}><LossDraftContext.Provider value={lossDraftCache}><div className="mx-panels" key={`${cacheGeneration}:${scope}`}>
       <div id="mx-panel-summary" role="tabpanel" aria-labelledby="mx-tab-summary" hidden={tab !== 'summary'}><SummaryTab {...viewProps} stale={stale} slice={slice} onShift={() => changeTab('shift')} onInventory={() => { changeShiftSection('nzp'); changeTab('shift'); }} /></div>
       <div id="mx-panel-shift" role="tabpanel" aria-labelledby="mx-tab-shift" hidden={tab !== 'shift'}><ShiftTab {...viewProps} stale={stale} section={localShiftSection} onSectionChange={changeShiftSection} /></div>

@@ -23,8 +23,18 @@ export function ShiftTab(props: MetricsViewProps & { stale: boolean; section?: '
   });
   const edit = (action: Promise<void>) => { void action.catch(caught => setError(caught instanceof Error ? caught.message : 'Не удалось записать отметку.')); };
   const displayedMarks: ComputedShiftMark[] = sheet.shiftConfig.marksMode === 'manual' ? sheet.manualMarks.filter(mark => Number.isFinite(mark.fact) && Number.isFinite(mark.plan)).map(mark => ({ ...mark, deviation: mark.fact - mark.plan })) : analysis.marks;
-  const maxY = Math.max(1, sheet.shiftConfig.targetOutput, ...displayedMarks.flatMap(mark => [mark.plan, mark.fact]), ...forecast.map(mark => mark.fact));
-  const line = (marks: readonly ComputedShiftMark[], key: 'plan' | 'fact') => marks.filter(mark => Number.isFinite(mark[key])).map(mark => `${40 + mark.minute / sheet.shiftConfig.durationMin * 620},${210 - mark[key] / maxY * 180}`).join(' ');
+  const maxY = Math.ceil(Math.max(1, sheet.shiftConfig.targetOutput, ...displayedMarks.flatMap(mark => [mark.plan, mark.fact]), ...forecast.map(mark => mark.fact)));
+  const chartLeft = 48, chartWidth = 688, chartTop = 26, chartBottom = 224, chartHeight = chartBottom - chartTop;
+  const slotWidth = chartWidth / Math.max(1, minutes.length);
+  const barWidth = Math.max(8, Math.min(26, (slotWidth - 10) / 2));
+  const forecastLine = minutes.flatMap((minute, index) => {
+    const point = forecast.find(item => item.minute === minute);
+    if (!point || !Number.isFinite(point.fact)) return [];
+    const cx = chartLeft + slotWidth * index + slotWidth / 2;
+    const cy = chartBottom - (point.fact / maxY) * chartHeight;
+    return [`${cx},${cy}`];
+  }).join(' ');
+  const yTicks = [0, Math.round(maxY * 0.5), maxY];
   const completed = minutes.filter(minute => { const mark = markValue(minute); return mark && Number.isFinite(mark.fact) && Number.isFinite(mark.plan); }).length;
   const markErrors = analysis.errors.filter(item => item.fieldPath.startsWith('manualMarks'));
   const errorMinute = (fieldPath: string) => { const index = Number(fieldPath.match(/^manualMarks\[(\d+)\]/)?.[1]); return Number.isFinite(index) ? sheet.manualMarks[index]?.minute ?? sheet.shiftConfig.durationMin : sheet.shiftConfig.durationMin; };
@@ -36,12 +46,38 @@ export function ShiftTab(props: MetricsViewProps & { stale: boolean; section?: '
       <ErrorMessage error={error} />
       {sheet.shiftConfig.marksMode === 'manual' && analysis.effectiveValidOutput === null && <p className="ui-alert ui-alert--warning">Ручные данные неполны или немонотонны. Заполните отметки, включая конец смены {num(sheet.shiftConfig.durationMin)} мин. <button type="button" className="ui-button--text" onClick={() => focusMark(sheet.shiftConfig.durationMin)}>К последней отметке</button></p>}
       {!!markErrors.length && <div className="mx-mark-error-summary"><p>Проверьте отметки смены:</p><ul>{markErrors.map((item, index) => <li key={index}><button type="button" className="ui-button--text" onClick={() => focusMark(errorMinute(item.fieldPath))}>{item.messageRu}</button></li>)}</ul></div>}
-      <svg className="mx-line-chart" viewBox="0 0 700 245" role="img" aria-label="План и факт выпуска. Числовые значения доступны в таблице ниже.">
-        <line x1="40" y1="210" x2="660" y2="210" className="mx-chart-axis" /><line x1="40" y1="30" x2="40" y2="210" className="mx-chart-axis" /><text x="4" y="22">{num(maxY)} шт</text><text x="12" y="214">0</text><text x="605" y="237">{num(sheet.shiftConfig.durationMin)} мин</text>
-        {!stale && <><polyline points={line(displayedMarks, 'plan')} fill="none" className="mx-plan-line" /><polyline points={line(displayedMarks, 'fact')} fill="none" className="mx-fact-line" />{sheet.shiftConfig.marksMode === 'manual' && <polyline points={line(forecast, 'fact')} fill="none" className="mx-forecast-line" />}</>}
+      <svg className="mx-line-chart mx-column-chart" data-orientation="vertical" viewBox="0 0 760 264" role="img" aria-label="План и факт выпуска. Числовые значения доступны в таблице ниже.">
+        {yTicks.map(tick => {
+          const y = chartBottom - (tick / maxY) * chartHeight;
+          return <g key={tick}>
+            <line x1={chartLeft} y1={y} x2={chartLeft + chartWidth} y2={y} className={tick === 0 ? 'mx-chart-axis' : 'mx-chart-grid'} />
+            <text x={chartLeft - 8} y={y + 4} textAnchor="end">{num(tick)}{tick === maxY ? ' шт' : ''}</text>
+          </g>;
+        })}
+        <line x1={chartLeft} y1={chartTop} x2={chartLeft} y2={chartBottom} className="mx-chart-axis" />
+        {minutes.map((minute, index) => {
+          const cx = chartLeft + slotWidth * index + slotWidth / 2;
+          const mark = displayedMarks.find(item => item.minute === minute);
+          const planVal = sheet.shiftConfig.marksMode === 'manual' ? (markValue(minute)?.plan ?? planValue(minute)) : mark?.plan;
+          const factVal = mark?.fact;
+          const hasPlan = !stale && planVal !== undefined && Number.isFinite(planVal);
+          const hasFact = !stale && factVal !== undefined && Number.isFinite(factVal);
+          const planH = hasPlan ? Math.max(planVal! > 0 ? 3 : 0, (planVal! / maxY) * chartHeight) : 0;
+          const factH = hasFact ? Math.max(factVal! > 0 ? 3 : 0, (factVal! / maxY) * chartHeight) : 0;
+          const lagging = hasPlan && hasFact && factVal! < planVal!;
+          return <g key={minute} className="mx-shift-col-group" onClick={() => focusMark(minute)}>
+            {hasPlan && <rect x={cx - barWidth - 2} y={chartBottom - planH} width={barWidth} height={planH} rx="2" className="mx-bar-plan" />}
+            {hasFact && <>
+              <rect x={cx + 2} y={chartBottom - factH} width={barWidth} height={factH} rx="2" className={lagging ? 'mx-bar-fact mx-bar-lag' : 'mx-bar-fact'} />
+              <text x={cx + 2 + barWidth / 2} y={Math.max(14, chartBottom - factH - 5)} textAnchor="middle" className="mx-bar-value">{num(factVal!)}</text>
+            </>}
+            <text x={cx} y={chartBottom + 20} textAnchor="middle">{num(minute)}{index === minutes.length - 1 ? ' мин' : ''}</text>
+          </g>;
+        })}
+        {!stale && sheet.shiftConfig.marksMode === 'manual' && forecastLine && <polyline points={forecastLine} fill="none" className="mx-forecast-line" />}
       </svg>
       {stale && <p className="ui-help">График неактуален: завершите числовой ввод.</p>}
-      <p className="mx-chart-legend"><span className="mx-plan-key">План — штрих</span><span className="mx-fact-key">{sheet.shiftConfig.marksMode === 'manual' ? 'Ручной факт' : 'Прогноз модели'} — сплошная линия</span>{sheet.shiftConfig.marksMode === 'manual' && <span>Отдельный прогноз модели — пунктир</span>}</p>
+      <p className="mx-chart-legend"><span className="mx-plan-bar-key">План — светлый столбец</span><span className="mx-fact-bar-key">{sheet.shiftConfig.marksMode === 'manual' ? 'Ручной факт' : 'Прогноз модели'} — вертикальный столбец</span><span className="mx-lag-bar-key">Отставание от плана</span>{sheet.shiftConfig.marksMode === 'manual' && <span className="mx-forecast-key">Отдельный прогноз модели — пунктир</span>}</p>
       <TableRegion label="Отметки смены: план, факт и причины"><table className={sheet.shiftConfig.marksMode === 'manual' ? 'mx-manual-marks' : undefined}><caption className="mx-visually-hidden">{sheet.shiftConfig.marksMode === 'manual' ? 'Ручные отметки смены' : 'Прогнозные отметки модели'}</caption><thead><tr><th scope="col">Минута</th><th scope="col">План, шт</th><th scope="col">{sheet.shiftConfig.marksMode === 'manual' ? 'Факт, шт' : 'Прогноз, шт'}</th><th scope="col">Отклонение, шт</th><th scope="col">Причина</th></tr></thead><tbody>{minutes.map(minute => {
         const manual = markValue(minute), automatic = analysis.marks.find(mark => mark.minute === minute), row = sheet.shiftConfig.marksMode === 'manual' ? manual : automatic;
         const errors = markErrors.filter(item => errorMinute(item.fieldPath) === minute);

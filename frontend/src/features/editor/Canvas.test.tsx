@@ -231,7 +231,7 @@ describe('KPSC rendering of existing inputs', () => {
 
     expect(status).toHaveTextContent(/проверьте связи/i);
     for (const id of ['cycle-ab', 'cycle-ba', 'dangling', first!.id, second!.id, third!.id]) {
-      const source = screen.getByRole('button', { name: new RegExp(id) });
+      const source = view.container.querySelector<HTMLButtonElement>(`[data-diagnostic-id="${id}"]`)!;
       fireEvent.click(source);
       expect(view.props.onSelect).toHaveBeenLastCalledWith(id);
     }
@@ -295,8 +295,8 @@ describe('KPSC rendering of existing inputs', () => {
     const stepId = sheet.nodes[1]!.id;
     sheet.nodes[1] = { ...sheet.nodes[1]!, kind: 'step', stationGroupId: 'rm1', stepNo: 2, title: 'Повтор' };
     const view = renderKpsc(sheet);
-    expect(view.container.querySelectorAll('[data-entity-id="rm1"] > text.node-title')).toHaveLength(1);
-    expect(view.container.querySelector(`[data-entity-id="${stepId}"] > text.node-title`)?.textContent).toBe('2. Повтор');
+    expect(view.container.querySelectorAll('[data-entity-id="rm1"] text.node-title')).toHaveLength(1);
+    expect(view.container.querySelector(`[data-entity-id="${stepId}"] text.node-title`)?.textContent).toBe('2. Повтор');
     expect(view.container.querySelector(`[data-entity-id="rm1"]`)?.textContent).not.toContain('2. Повтор');
   });
 
