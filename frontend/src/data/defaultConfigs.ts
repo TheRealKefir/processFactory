@@ -3,6 +3,7 @@
  * Встроенные отраслевые шаблоны на этом этапе не создаются — универсальный конструктор с нуля.
  */
 
+import defaultProjectJson from './defaultProject.json';
 import {
   CURRENT_SCHEMA_VERSION,
   type FinancialConfig,
@@ -230,6 +231,25 @@ export function createEmptyProject(
     sheets: [createEmptySheet(firstSheetId, 'Смена 1 (Базовая)')],
     losses: [],
     version: 1,
+    updatedAt,
+  };
+}
+
+/**
+ * Создаёт преднастроенный проект по умолчанию из `defaultProject.json`.
+ */
+export function createDefaultProject(
+  id: string,
+  teamId: string,
+  name?: string,
+  updatedAt = '1970-01-01T00:00:00.000Z',
+): ProjectDocument {
+  const base = structuredClone(defaultProjectJson) as unknown as ProjectDocument;
+  return {
+    ...base,
+    id,
+    teamId,
+    name: name ?? base.name,
     updatedAt,
   };
 }

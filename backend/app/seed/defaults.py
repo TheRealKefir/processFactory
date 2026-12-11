@@ -1,6 +1,9 @@
 """Independent empty process document; industry templates are deferred."""
 
-from app.schemas.projects import ProcessSheet, ProcessSheetV3
+import json
+from pathlib import Path
+
+from app.schemas.projects import ProcessSheet, ProcessSheetV3, ProjectDocumentPayload
 
 
 def empty_sheet() -> ProcessSheet:
@@ -135,3 +138,12 @@ def current_empty_sheet() -> ProcessSheetV3:
     """New editable sheets use v3 without inventing a hierarchy or rewriting old data."""
     source = empty_sheet().model_dump(mode="json", by_alias=True, exclude_unset=True)
     return ProcessSheetV3.model_validate({**source, "schemaVersion": 3})
+
+
+_DEFAULT_PROJECT_PATH = Path(__file__).with_name("default_project.json")
+
+
+def default_project_document() -> ProjectDocumentPayload:
+    """Load the preconfigured default project document."""
+    raw = json.loads(_DEFAULT_PROJECT_PATH.read_text(encoding="utf-8"))
+    return ProjectDocumentPayload.model_validate(raw)

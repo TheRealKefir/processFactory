@@ -26,7 +26,7 @@ from app.schemas.projects import (
     VersionedProcessSheet,
     validate_process_sheet,
 )
-from app.seed.defaults import current_empty_sheet
+from app.seed.defaults import default_project_document
 
 
 def sheet_record(project_id: UUID, sheet: VersionedProcessSheet, order: int) -> ProjectSheet:
@@ -130,15 +130,15 @@ async def create(
         raise AppError(
             400, "BAD_REQUEST", "Встроенные шаблоны пока недоступны. Создайте пустой проект."
         )
-    document = data.initial_document if data.source == "import" else None
-    sheets = document.sheets if document else [current_empty_sheet()]
+    document = data.initial_document if data.source == "import" else default_project_document()
+    sheets = document.sheets
     project = Project(
         team_id=user.team_id,
         name=data.name,
-        schema_version=document.schemaVersion if document else sheets[0].schemaVersion,
-        template_code=document.templateCode if document else "empty",
-        active_sheet_id=document.activeSheetId if document else sheets[0].id,
-        compare_baseline_sheet_id=document.compareBaselineSheetId if document else None,
+        schema_version=document.schemaVersion,
+        template_code=document.templateCode,
+        active_sheet_id=document.activeSheetId,
+        compare_baseline_sheet_id=document.compareBaselineSheetId,
     )
     db.add(project)
     await db.flush()

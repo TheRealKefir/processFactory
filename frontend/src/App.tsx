@@ -4,7 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import type { ClientStores } from './app/types';
 import { compactAnalysisSnapshot } from './api/runDto';
 import { analyzeSheet } from './engine/index';
-import { createEmptyProject, createEmptySheet } from './data/defaultConfigs';
+import { createDefaultProject, createEmptySheet } from './data/defaultConfigs';
 import { migrateProjectDocument, type ProcessSheet, type ProjectDocument } from './types/domain';
 import { UnsupportedSchemaVersionError } from './types/documentVersion';
 import { AuthScreen } from './features/auth/AuthScreen';
@@ -181,7 +181,7 @@ export function App({stores,onDraftValidityChange,onReloadSafetyChange}:{stores:
  const transientStepSpotlight=!!spotlightOrigin&&nav.view==='editor'&&!!sheet&&sheet.viewLevel==='stations'&&sheet.nodes.some(node=>node.id===spotlightOrigin.targetId&&node.kind==='step');const analyses=useMemo(()=>project?Object.fromEntries(project.sheets.map(s=>[s.id,analyzeSheet(s)])):{},[project]);const analysis=sheet?analyses[sheet.id]:undefined;
  const run=(action:()=>void|Promise<unknown>)=>{void trackLocalAction(action).catch(e=>setError(e instanceof Error?e.message:'Не удалось выполнить действие.'));};
  const open=async(doc:ProjectDocument)=>{await stores.useProjectStore.getState().openProject(doc);navigate({project:doc.id,sheet:doc.activeSheetId,view:'editor'});setSelected(null);resetDrafts();};
- const create=async(name='Новый процесс')=>{if(readOnly)throw new Error('Редактирование недоступно в режиме просмотра.');if(auth.status!=='guest')requireServer();const doc=auth.status==='guest'?createEmptyProject(crypto.randomUUID(),'guest',name,new Date().toISOString()):await stores.api.createProject(name);await open(doc);};
+ const create=async(name='Новый процесс')=>{if(readOnly)throw new Error('Редактирование недоступно в режиме просмотра.');if(auth.status!=='guest')requireServer();const doc=auth.status==='guest'?createDefaultProject(crypto.randomUUID(),'guest',name,new Date().toISOString()):await stores.api.createProject(name);await open(doc);};
  useEffect(()=>{if(!nav.project||project||state.loading||!auth.ownerKey)return;if(auth.status==='authenticated')void stores.api.getProject(nav.project).then(open).catch(e=>setError(e.message));},[nav.project,auth.ownerKey,state.loading]);
  const edit=(fn:(s:ProcessSheet)=>void,scope?:SheetEditScope):Promise<void>=>trackLocalAction(async()=>{if(!project||!sheet||readOnly)throw new Error('Редактирование недоступно в режиме просмотра.');try{await stores.useProjectStore.getState().editSheet(project.id,sheet.id,current=>{const level=current.viewLevel;fn(current);if(transientStepSpotlight&&current.viewLevel!==level)throw SPOTLIGHT_VIEW_LEVEL_CHANGE;},scope);}catch(error){if(error===SPOTLIGHT_VIEW_LEVEL_CHANGE){setNotice('Режим детализации временный до возврата из подсветки.');return;}throw error;}setNotice('Изменения сохранены локально.');});
  const copy=()=>{if(selected&&sheet){if(sheet.hierarchy?.containers.some(c=>c.id===selected)){setNotice('Копирование контейнера недоступно. Выберите производственный объект.');return;}setCopied({sheetId:sheet.id,id:selected});setNotice('Объект скопирован.');}};
