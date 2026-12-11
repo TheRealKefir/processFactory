@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from app.schemas.projects import ProcessSheet, ProcessSheetV3, ProjectDocumentPayload
+from app.schemas.projects import DocumentImport, ProcessSheet, ProcessSheetV3
 
 
 def empty_sheet() -> ProcessSheet:
@@ -143,7 +143,7 @@ def current_empty_sheet() -> ProcessSheetV3:
 _DEFAULT_PROJECT_PATH = Path(__file__).with_name("default_project.json")
 
 
-def default_project_document() -> ProjectDocumentPayload:
+def default_project_document() -> DocumentImport:
     """Load the preconfigured default project document."""
     raw = json.loads(_DEFAULT_PROJECT_PATH.read_text(encoding="utf-8"))
-    return ProjectDocumentPayload.model_validate(raw)
+    return DocumentImport.model_validate(raw)
